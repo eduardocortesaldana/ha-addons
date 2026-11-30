@@ -52,8 +52,8 @@ Los avisos son solo texto (banco, mes y nombre del archivo); el PDF nunca sale p
 | `hey_recordatorio_desde_dia`, `hey_recordatorio_cada_dias` | El recordatorio de Hey (Hey manda el correo entre el día 1 y el 7, a veces hasta el 15). |
 | `hey_dias_reintento` | Si el banco no entrega el archivo, cuántos días seguir intentando (una vez al día, en el horario de los recordatorios) antes de pedirte que lo bajes de la app. |
 | `hey_fotos_diagnostico` | Cuando una descarga falla, el add-on deja un diagnóstico de texto (sin datos) en la carpeta de configuración, en `diagnosticos/`. Con `true` deja también una captura, con los campos del formulario vacíos. |
-| `hey_tarjeta_activo`, `hey_tarjeta_nombre`, `hey_tarjeta_nc_carpeta`, `hey_tarjeta_archivo` | La tarjeta de crédito de Hey no manda estado por correo: esta ficha solo recuerda cada mes que falta y, si das una regla en `hey_tarjeta_pdf_periodo`, renombra por mes lo que subas a mano. |
-| `hey_tarjeta_pdf_periodo` | Expresión regular con los grupos `(?P<anio>…)` y `(?P<mes>…)` que encuentra el periodo dentro del PDF de la tarjeta. Vacía: no se renombra nada. |
+| `hey_tarjeta_activo`, `hey_tarjeta_nombre`, `hey_tarjeta_nc_carpeta`, `hey_tarjeta_archivo` | La tarjeta de crédito de Hey no manda estado por correo: esta ficha recuerda cada mes que falta y renombra por mes lo que subas a mano a su carpeta (desde la app de Hey). |
+| `hey_tarjeta_pdf_periodo` | Vacía: usa la regla incorporada, que lee el recuadro «Periodo: 26-oct-2026 al 25-nov-2026» y nombra el archivo con el mes del corte (`2026-11 Hey Tarjeta.pdf`). `-` apaga el renombrado. También acepta una expresión regular propia con los grupos `(?P<anio>…)` y `(?P<mes>…)` (el mes en número o en letras). |
 
 ## Cómo ponerlo en marcha
 

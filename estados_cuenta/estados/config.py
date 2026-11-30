@@ -94,8 +94,28 @@ class Config:
     bancos: list
 
 
+_MESES_TEXTO = {"ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6, "jul": 7, "ago": 8,
+                "sep": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12}
+
+
 def etiqueta_mes(anio, mes):
     return f"{MESES[int(mes)]} {anio}"
+
+
+def numero_de_mes(texto):
+    """'11', 'nov', 'Nov.', 'noviembre', 'sept' -> 11 (1-12), o None si no es un mes."""
+    t = str(texto or "").strip().strip(".").lower()
+    if t.isdigit():
+        n = int(t)
+        return n if 1 <= n <= 12 else None
+    t = t.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    if len(t) < 3:
+        return None
+    n = _MESES_TEXTO.get(t[:3])
+    if n is None:
+        return None
+    completo = MESES[n]
+    return n if completo.startswith(t) or t in ("sept", "set", "setiembre") else None
 
 
 def mes_anterior(anio, mes):

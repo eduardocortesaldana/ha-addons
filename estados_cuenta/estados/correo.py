@@ -9,7 +9,7 @@ import unicodedata
 from email.utils import parseaddr, parsedate_to_datetime
 from urllib.parse import unquote, urlparse
 
-from .config import mes_anterior
+from .config import mes_anterior, numero_de_mes
 
 _MESES_IMAP = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -256,8 +256,8 @@ def coincide(banco, msg, zona):
     if regla.texto and regla.texto.lower() not in f"{asu} {texto(msg)}".lower():
         return None
     if m and m.groupdict().get("anio") and m.groupdict().get("mes"):
-        anio, mes = int(m.group("anio")), int(m.group("mes"))
-        return (anio, mes) if 1 <= mes <= 12 else None
+        mes = numero_de_mes(m.group("mes"))
+        return (int(m.group("anio")), mes) if mes else None
     # Sin mes en el asunto: es el del mes anterior al correo (el corte es a fin de mes)
     f = fecha(msg, zona)
     return mes_anterior(f.year, f.month)

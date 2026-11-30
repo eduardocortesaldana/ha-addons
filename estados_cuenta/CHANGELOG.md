@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.1.1
+
+- Tarjeta de crédito Hey: regla incorporada para leer el periodo del PDF («Periodo: 26-oct-2026 al 25-nov-2026»); el archivo se nombra con el mes del corte (`2026-11 Hey Tarjeta.pdf`). Con `hey_tarjeta_pdf_periodo` vacía se usa esa regla; `-` apaga el renombrado.
+- Las reglas de periodo aceptan el mes en letras (`nov`, `noviembre`, `sept`) además de en número.
+
 ## 1.1.0
 
 - **Hey:** descarga los estados de cuenta desde la liga del correo con un navegador sin cabeza dentro del add-on (Chromium headless shell, Playwright). Solo abre ligas de correos que Gmail verificó como del banco (DKIM, SPF o DMARC de hey.inc, heybanco.com o banregio.com), que traen el nombre del titular y que van a `https://miecu.hey.inc`. Guarda el PDF y el XML. Si el banco responde 5xx insiste tres veces y, si no, reintenta una vez al día (`hey_dias_reintento`) antes de pedir que se baje de la app. Fichas para empresa y personal, y una ficha de recordatorio para la tarjeta de crédito (que no llega por correo).

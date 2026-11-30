@@ -65,7 +65,7 @@ def test_fichas_del_addon(cfg):
     assert e.correo.buzon == "gmail_empresa" and cfg.buzones["gmail_empresa"].carpeta == "Bancos/Hey Empresa/Estados de cuenta"
     assert e.nombre_para(2026, 10) == "2026-10 Hey Empresa.pdf" and e.recordatorio.desde_dia == 10
     t = next(b for b in cfg.bancos if b.id == "hey_tarjeta")
-    assert t.correo is None and t.portal is None and t.pdf_periodo is None and t.recordatorio.desde_dia == 10
+    assert t.correo is None and t.portal is None and t.pdf_periodo is not None and t.recordatorio.desde_dia == 10
     # sin hey_activo no hay nada de Hey ni de Gmail
     sin = addon.armar_bancos_yml({**OPCIONES_HEY, "hey_activo": False, "hey_tarjeta_activo": False})
     assert set(sin["bancos"]) == {"bbva"} and set(sin["buzones"]) == {"principal"}
@@ -208,17 +208,35 @@ def test_liga_caducada(mundo):
     assert "la liga del correo ya no sirve" in mundo.avisos.enviados[-1]
 
 
-def test_tarjeta_recordatorio_y_sin_renombrar(mundo):
+def test_tarjeta_recordatorio_y_renombrado(mundo):
+    from pdf_simple import TARJETA_HEY, pdf_con_texto
     carpeta = "Personal - Estados de cuenta/Hey Tarjeta"
-    mundo.nc.subir(carpeta, "lo que bajé de la app.pdf", b"%PDF-1.4 tarjeta")
+    mundo.nc.subir(carpeta, "lo que bajé de la app.pdf", pdf_con_texto(TARJETA_HEY))
+    mundo.nc.subir(carpeta, "otra cosa.pdf", b"%PDF-1.4 sin periodo")
     mundo.ahora = mundo.ahora.replace(day=12, hour=12)
     srv = mundo.servicio()
     srv.ciclo()
-    assert set(mundo.nc.carpetas[carpeta]) == {"lo que bajé de la app.pdf"}   # sin regla de PDF no se toca
-    assert mundo.estado.d["ilegibles"] == {}
+    assert set(mundo.nc.carpetas[carpeta]) == {"2026-11 Hey Tarjeta.pdf", "otra cosa.pdf"}   # corte 25-nov
+    assert any(t == "✅ Hey Tarjeta de crédito: guardé «2026-11 Hey Tarjeta.pdf»." for t in mundo.avisos.enviados)
+    assert any(t.startswith("⚠️ Hey Tarjeta de crédito: no pude leer el periodo de «otra cosa.pdf»")
+               for t in mundo.avisos.enviados)
     recordatorios = [t for t in mundo.avisos.enviados if t.startswith("⏰ Hey Tarjeta de crédito")]
-    assert len(recordatorios) == 1 and "octubre 2026" in recordatorios[0] and "correo" not in recordatorios[0]
+    assert len(recordatorios) == 1 and "octubre 2026" in recordatorios[0] and "Bájalo de la app" in recordatorios[0]
 
+
+def test_tarjeta_sin_renombrar_con_guion():
+    fichas = addon.armar_bancos_yml({**OPCIONES_HEY, "hey_tarjeta_pdf_periodo": "-"})["bancos"]
+    assert "pdf" not in fichas["hey_tarjeta"]
+    assert addon.armar_bancos_yml(OPCIONES_HEY)["bancos"]["hey_tarjeta"]["pdf"]["periodo"] == addon.REGLA_PDF_HEY_TARJETA
+
+
+def test_periodo_bbva_numerico_sigue_igual(cfg):
+    from pdf_simple import pdf_con_texto
+    from estados import pdf
+    b = next(x for x in cfg.bancos if x.id == "bbva")
+    texto = pdf.a_texto(pdf_con_texto([(50, 700, "BBVA Maestra PyME"),
+                                       (50, 680, "Periodo DEL 01/10/2026 AL 31/10/2026")]))
+    assert pdf.periodo(b, texto) == (2026, 10)
 
 def test_probar_correo_explica(mundo, capsys):
     LectorFalso.BUZONES["gmail_empresa"] = {1: correo_hey("[10/2026]"), 2: correo_hey("[09/2026]", auth=None)}
