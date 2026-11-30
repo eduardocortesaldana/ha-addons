@@ -5,7 +5,9 @@ import html
 import imaplib
 import re
 import ssl
+import unicodedata
 from email.utils import parseaddr, parsedate_to_datetime
+from urllib.parse import unquote, urlparse
 
 from .config import mes_anterior
 
@@ -133,6 +135,111 @@ def pdfs(msg):
             if isinstance(datos, bytes) and datos:
                 adjuntos.append((nombre or "estado.pdf", datos))
     return adjuntos
+
+
+def html_crudo(msg):
+    """El HTML del correo tal cual (para sacar las ligas); vacío si solo trae texto plano."""
+    trozos = []
+    for parte in msg.walk():
+        if parte.is_multipart() or parte.get_content_disposition() == "attachment":
+            continue
+        if parte.get_content_type() != "text/html":
+            continue
+        try:
+            trozos.append(parte.get_content())
+        except (LookupError, KeyError):
+            trozos.append((parte.get_payload(decode=True) or b"").decode("latin-1", "replace"))
+    return "\n".join(trozos)
+
+
+# ---------------------------------------------------------------------- verificación y ligas (portales)
+
+def _resultado_de_gmail(msg):
+    """Solo vale el resultado que escribió Gmail (el primer Authentication-Results de mx.google.com).
+    Los que vengan más abajo los pudo escribir cualquiera."""
+    for h in msg.get_all("Authentication-Results") or []:
+        t = " ".join(str(h).split())
+        if t.lower().startswith("mx.google.com"):
+            return t
+    return ""
+
+
+def verificaciones_de_gmail(msg):
+    """Lo que Gmail comprobó a favor de algún dominio: [("firma DKIM", dominio), ("SPF", ...), ("DMARC", ...)].
+    Los correos de Hey de 2022-2024 no traían firma DKIM; Gmail los verificó por SPF (venían de los
+    servidores de Banregio con remitente de sobre @heybanco.com)."""
+    t = _resultado_de_gmail(msg)
+    vistas = []
+    for m in re.finditer(r"\bdkim=pass\b[^;]*?\bheader\.[id]=@?([\w.-]+)", t, re.I):
+        vistas.append(("firma DKIM", m.group(1)))
+    for m in re.finditer(r"\bspf=pass\b[^;]*?\bsmtp\.mailfrom=([\w.@+-]+)", t, re.I):
+        vistas.append(("SPF", m.group(1).split("@")[-1]))
+    for m in re.finditer(r"\bdmarc=pass\b[^;]*?\bheader\.from=([\w.-]+)", t, re.I):
+        vistas.append(("DMARC", m.group(1)))
+    return t, vistas
+
+
+def _es_de(dominio, dominios):
+    d = dominio.lower().strip("@").split("@")[-1].rstrip(".")
+    return any(d == b or d.endswith("." + b) for b in dominios)
+
+
+def verificado_por(msg, dominios):
+    """True si Gmail verificó el correo (DKIM, SPF o DMARC) a favor de alguno de `dominios`."""
+    _, vistas = verificaciones_de_gmail(msg)
+    return any(_es_de(d, dominios) for _, d in vistas)
+
+
+def verificacion_vista(msg):
+    """Qué verificó Gmail, en palabras, para explicar por qué (no) se usó un correo."""
+    t, vistas = verificaciones_de_gmail(msg)
+    if not t:
+        return "Gmail no dejó resultado de autenticación"
+    if vistas:
+        return "Gmail verificó " + ", ".join(f"{k} de {d}" for k, d in vistas)
+    estados = re.findall(r"\b(dkim|spf|dmarc)=(\w+)", t, re.I)
+    if estados:
+        return "Gmail vio " + ", ".join(f"{k.lower()}={v}" for k, v in estados)
+    return "Gmail no dejó datos de dkim, spf ni dmarc"
+
+
+def _norma_nombre(s):
+    """Para comparar nombres: sin acentos, sin puntos ni comas, sin mayúsculas y con un solo espacio."""
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
+    s = re.sub(r"[^\w\s]", "", s)          # «S.A.S. DE C.V.» y «SAS DE CV» quedan igual
+    return " " + re.sub(r"\s+", " ", s).strip() + " "
+
+
+def titular_en(msg, titular):
+    """True si el nombre del titular aparece en el correo (sin importar mayúsculas, acentos, puntos ni espacios)."""
+    if not titular:
+        return True
+    return _norma_nombre(titular) in _norma_nombre(f"{asunto(msg)} {texto(msg)}")
+
+
+def destino_de(url):
+    """Adónde lleva de verdad una liga con rastreo de Amazon (awstrack). Solo decodifica texto."""
+    url = html.unescape(url.strip())
+    if (urlparse(url).hostname or "").lower().endswith("awstrack.me") and "/L0/" in url:
+        return unquote(url.split("/L0/", 1)[1].split("/", 1)[0])
+    return url
+
+
+def liga_al_portal(msg, host):
+    """(liga, otros): la primera liga https al host exacto del portal, y los otros sitios que trae el correo."""
+    liga, otros = None, []
+    for href in re.findall(r'href\s*=\s*["\']([^"\']+)["\']', html_crudo(msg), re.I):
+        dest = destino_de(href)
+        p = urlparse(dest)
+        h = (p.hostname or "").lower()
+        if p.scheme == "https" and h == host.lower():
+            if liga is None:
+                liga = dest
+            continue
+        if h and h not in otros:
+            otros.append(h)
+    return liga, otros
 
 
 def coincide(banco, msg, zona):

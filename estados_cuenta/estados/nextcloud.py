@@ -138,9 +138,9 @@ class Nextcloud:
         r = self._pedir("GET", self.url_archivo(carpeta, nombre), timeout=120)
         return self._verificar(r, f'descargar "{nombre}"').content
 
-    def subir(self, carpeta, nombre, datos):
+    def subir(self, carpeta, nombre, datos, tipo="application/pdf"):
         r = self._pedir("PUT", self.url_archivo(carpeta, nombre), data=datos, timeout=120,
-                       headers={"If-None-Match": "*", "Content-Type": "application/pdf"})
+                       headers={"If-None-Match": "*", "Content-Type": tipo})
         if r.status_code == 412:
             raise RuntimeError(f'Ya existe "{nombre}" en "{carpeta}"; no lo sobrescribo.')
         self._verificar(r, f'subir "{nombre}"')
