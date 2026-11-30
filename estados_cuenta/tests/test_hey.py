@@ -29,7 +29,10 @@ def test_verificacion_de_gmail():
 def test_titular_y_liga():
     m = correo_hey()
     assert correo.titular_en(m, "empresa ejemplo  s.a. de c.v.")
+    assert correo.titular_en(m, "EMPRESA EJEMPLO SA DE CV")                       # sin puntos
+    assert correo.titular_en(correo_hey(titular="JOSÉ PÉREZ"), "Jose Perez")     # sin acentos
     assert not correo.titular_en(m, "PERSONA EJEMPLO")
+    assert not correo.titular_en(correo_hey(titular="EMPRESA EJEMPLOS SA"), "EMPRESA EJEMPLO SA")  # palabra completa
     liga, otros = correo.liga_al_portal(m, "miecu.hey.inc")
     assert liga == LIGA and otros == []
     viejo = correo_hey(liga="https://miecu.banregio.com/#/abc", extra_html='<a href="https://www.facebook.com/x">f</a>')

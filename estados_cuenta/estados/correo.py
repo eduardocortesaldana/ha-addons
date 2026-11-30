@@ -5,6 +5,7 @@ import html
 import imaplib
 import re
 import ssl
+import unicodedata
 from email.utils import parseaddr, parsedate_to_datetime
 from urllib.parse import unquote, urlparse
 
@@ -202,12 +203,19 @@ def verificacion_vista(msg):
     return "Gmail no dejó datos de dkim, spf ni dmarc"
 
 
+def _norma_nombre(s):
+    """Para comparar nombres: sin acentos, sin puntos ni comas, sin mayúsculas y con un solo espacio."""
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
+    s = re.sub(r"[^\w\s]", "", s)          # «S.A.S. DE C.V.» y «SAS DE CV» quedan igual
+    return " " + re.sub(r"\s+", " ", s).strip() + " "
+
+
 def titular_en(msg, titular):
-    """True si el nombre del titular aparece en el correo (sin distinguir mayúsculas ni espacios de más)."""
+    """True si el nombre del titular aparece en el correo (sin importar mayúsculas, acentos, puntos ni espacios)."""
     if not titular:
         return True
-    norma = lambda s: re.sub(r"\s+", " ", s).strip().casefold()  # noqa: E731
-    return norma(titular) in norma(f"{asunto(msg)} {texto(msg)}")
+    return _norma_nombre(titular) in _norma_nombre(f"{asunto(msg)} {texto(msg)}")
 
 
 def destino_de(url):
