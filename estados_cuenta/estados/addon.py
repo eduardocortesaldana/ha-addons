@@ -31,6 +31,9 @@ OBLIGATORIAS = ("imap_servidor", "imap_usuario", "imap_clave", "nc_url", "nc_usu
 ASUNTO_HEY = r"Estado de Cuenta\s*[\[(]\s*(?P<mes>\d{1,2})\s*/\s*(?P<anio>\d{4})\s*[\])]"
 DOMINIOS_HEY = ["hey.inc", "heybanco.com", "banregio.com"]
 PORTAL_HEY = "miecu.hey.inc"
+# Estado de la tarjeta de crédito Hey: «Periodo: 26-oct-2026 al 25-nov-2026» -> el mes del corte (2026-11)
+REGLA_PDF_HEY_TARJETA = (r"Periodo:?\s*\d{1,2}[-/ .](?:[A-Za-zÁÉÍÓÚáéíóú]{3,10}|\d{1,2})\.?[-/ .]\d{4}\s+al\s+"
+                         r"\d{1,2}[-/ .](?P<mes>[A-Za-zÁÉÍÓÚáéíóú]{3,10}|\d{1,2})\.?[-/ .](?P<anio>\d{4})")
 CUENTAS_HEY = (("empresa", "Hey Empresa"), ("personal", "Hey Personal"))
 
 
@@ -128,8 +131,9 @@ def armar_bancos_yml(o):
             "archivo": _texto(o, "hey_tarjeta_archivo", "{anio}-{mes} Hey Tarjeta.pdf"),
             "recordatorio": dict(recordatorio_hey),
         }
-        if _texto(o, "hey_tarjeta_pdf_periodo"):
-            ficha["pdf"] = {"periodo": _texto(o, "hey_tarjeta_pdf_periodo")}
+        regla = _texto(o, "hey_tarjeta_pdf_periodo", REGLA_PDF_HEY_TARJETA)
+        if regla != "-":   # «-» apaga el renombrado
+            ficha["pdf"] = {"periodo": regla}
         bancos["hey_tarjeta"] = ficha
     return {
         "zona_horaria": o.get("zona_horaria") or "America/Mexico_City",

@@ -3,6 +3,8 @@ import os
 import subprocess
 import tempfile
 
+from .config import numero_de_mes
+
 
 def abrir(datos, clave=None):
     """Bytes del PDF listos para leer.
@@ -45,5 +47,5 @@ def periodo(banco, texto):
     m = banco.pdf_periodo.search(texto)
     if not m:
         return None
-    anio, mes = int(m.group("anio")), int(m.group("mes"))
-    return (anio, mes) if 1 <= mes <= 12 else None
+    mes = numero_de_mes(m.group("mes"))   # en número (11) o en letras (nov, noviembre)
+    return (int(m.group("anio")), mes) if mes else None

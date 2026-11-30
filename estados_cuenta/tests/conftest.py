@@ -118,7 +118,7 @@ OPCIONES_HEY = {
     "hey_xml": True, "hey_recordatorio_desde_dia": 10, "hey_recordatorio_cada_dias": 2, "hey_dias_reintento": 2,
     "hey_fotos_diagnostico": False, "hey_tarjeta_activo": True, "hey_tarjeta_nombre": "Hey Tarjeta de crédito",
     "hey_tarjeta_nc_carpeta": "Personal - Estados de cuenta/Hey Tarjeta", "hey_tarjeta_archivo": "{anio}-{mes} Hey Tarjeta.pdf",
-    "hey_tarjeta_pdf_periodo": "",
+    "hey_tarjeta_pdf_periodo": "",   # vacío: la regla incorporada
 }
 
 
