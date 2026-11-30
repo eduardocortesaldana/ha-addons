@@ -3,7 +3,8 @@ import json
 import os
 import tempfile
 
-_SECCIONES = {"buzones": dict, "avisos": dict, "recordatorios": dict, "ilegibles": dict, "pendientes": list}
+_SECCIONES = {"buzones": dict, "avisos": dict, "recordatorios": dict, "ilegibles": dict, "pendientes": list,
+              "portal_pendientes": dict}   # descargas del portal que fallaron y se reintentan (por buzón y UID)
 
 
 class Estado:

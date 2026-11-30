@@ -1,20 +1,25 @@
 # Estados de cuenta
 
-Revisa cada 10 minutos una carpeta de tu buzón (por IMAP, en solo lectura: no marca nada como leído ni mueve correos). Cuando llega el estado de cuenta de BBVA, abre el PDF con su contraseña, guarda en Nextcloud una copia sin contraseña con el nombre `AAAA-MM BBVA.pdf` y te avisa por Telegram a través de Home Assistant. También renombra los PDF que subas a mano a esa carpeta, y del día 5 en adelante te recuerda cada 2 días si falta el estado del mes anterior.
+Revisa cada 10 minutos las carpetas de tus buzones (por IMAP, en solo lectura: no marca nada como leído ni mueve correos).
 
-Los avisos son solo texto (banco, mes y nombre del archivo); el PDF nunca sale por Telegram.
+- **BBVA:** cuando llega el estado de cuenta, abre el PDF con su contraseña, guarda en Nextcloud una copia sin contraseña con el nombre `AAAA-MM BBVA.pdf` y te avisa por Telegram a través de Home Assistant. También renombra los PDF que subas a mano a esa carpeta.
+- **Hey (desde 1.1.0, opcional):** el correo de Hey no trae el PDF, trae una liga a su portal. El add-on comprueba que Gmail verificó el correo como del banco, que trae el nombre del titular y que la liga va a `miecu.hey.inc`; entonces abre la liga con un navegador sin cabeza que vive dentro del add-on, llena los dos datos de identidad, descarga el PDF (y el XML, si el portal lo da) y lo guarda en Nextcloud como `AAAA-MM Hey Empresa.pdf`. Si el servidor del banco falla, insiste tres veces y, si no, lo vuelve a intentar una vez al día durante unos días antes de pedirte que lo bajes de la app.
+- Del día que le digas en adelante, te recuerda cada pocos días si falta el estado del mes anterior de cualquier cuenta.
+
+Los avisos son solo texto (banco, mes y nombre del archivo); el PDF nunca sale por Telegram, y los datos de identidad nunca aparecen en el registro ni en los diagnósticos.
 
 ## Antes de instalar
 
 1. **Contraseña de aplicación del buzón.** En Titan: ajustes de seguridad de la cuenta, con la verificación en dos pasos activa, y «Enable Titan on other apps» en el engrane del correo web. En Gmail: Cuenta de Google → Seguridad → Contraseñas de aplicaciones.
 2. **Usuario de Nextcloud para el servicio** (recomendado): crea un usuario aparte (por ejemplo `servicio`), compártele solo la carpeta de los estados de cuenta con permiso de editar, y genera una contraseña de aplicación para ese usuario (Ajustes personales → Seguridad). Así la llave del servicio no abre tus demás archivos. En el usuario que recibe la carpeta compartida, la carpeta aparece en su raíz con el mismo nombre: eso es lo que va en `nc_carpeta`.
 3. **Contraseña de los PDF de BBVA**, la que te pide el PDF que llega por correo.
+4. **Para Hey:** una contraseña de aplicación de Gmail solo para el add-on (Cuenta de Google → Seguridad → Contraseñas de aplicaciones), las carpetas (etiquetas) de Gmail donde caen los correos «Estado de Cuenta» de cada cuenta, y los dos datos que pide el portal por cuenta (los mismos que escribes a mano cuando bajas un estado). Si las dos cuentas guardan en carpetas que se llaman igual (`.../Hey`), compártele a `servicio` las carpetas padre y, entrando como `servicio`, renómbralas en su raíz (por ejemplo `Empresa - Estados de cuenta` y `Personal - Estados de cuenta`); eso solo cambia cómo las ve él.
 
 ## Opciones
 
 | Opción | Qué es |
 |---|---|
-| `modo` | `simular`: muestra qué haría, sin guardar ni avisar, y no recuerda nada entre reinicios. `normal`: trabaja de verdad. `probar-correo`, `probar-avisos` y `huella`: pruebas de un solo uso (ver abajo). |
+| `modo` | `simular`: muestra qué haría, sin guardar ni avisar, y no recuerda nada entre reinicios (y no abre el portal de Hey). `normal`: trabaja de verdad. `probar-correo`, `probar-avisos`, `probar-hey` y `huella`: pruebas de un solo uso (ver abajo). |
 | `imap_servidor`, `imap_puerto`, `imap_usuario`, `imap_clave` | El buzón. Puerto 993 con TLS. |
 | `imap_carpeta` | La carpeta del buzón donde caen los estados. `INBOX` es la bandeja; las subcarpetas van con `/`, por ejemplo `Bancos/BBVA/Estados de Cuenta`. |
 | `nc_url` | Nextcloud, por ejemplo `https://nube.midominio.com` o `https://192.168.0.183:8099`. |
@@ -31,6 +36,25 @@ Los avisos son solo texto (banco, mes y nombre del archivo); el PDF nunca sale p
 | `empezar_de_cero` | Un solo uso: olvida en qué correo iba y avisa solo de lo que llegue desde ahora. Se regresa a `false` sola. |
 | `releer_todo` | Un solo uso: procesa todos los correos de la carpeta. Lo que ya está en Nextcloud no se repite ni se avisa. Se regresa a `false` sola. |
 
+### Hey
+
+| Opción | Qué es |
+|---|---|
+| `hey_activo` | `false` apaga todo lo de Hey (el add-on sigue solo con BBVA). |
+| `gmail_usuario`, `gmail_clave` | La cuenta de Gmail y su contraseña de aplicación. Solo lectura. |
+| `hey_remitente` | Dominio del que llegan los correos de estado de cuenta (`hey.inc`). Gmail además debe haber verificado el correo (DKIM, SPF o DMARC) a favor de `hey.inc`, `heybanco.com` o `banregio.com`. |
+| `hey_empresa_titular`, `hey_personal_titular` | El nombre tal como viene en el correo («Hey, NOMBRE»). Una cuenta se activa cuando tiene titular. |
+| `hey_empresa_cuenta`, `hey_empresa_dato2` (y `hey_personal_…`) | Los dos datos que pide el portal. Van ocultos, como las contraseñas. |
+| `hey_empresa_carpeta_correo`, `hey_personal_carpeta_correo` | La carpeta (etiqueta) de Gmail de cada cuenta, por ejemplo `Bancos/Hey Empresa/Estados de cuenta`. |
+| `hey_empresa_nc_carpeta`, `hey_personal_nc_carpeta` | Carpeta de Nextcloud de cada cuenta, vista desde `nc_usuario`. |
+| `hey_empresa_archivo`, `hey_personal_archivo` | Nombre de cada archivo, con `{anio}` y `{mes}`. El XML lleva el mismo nombre con `.xml`. |
+| `hey_xml` | Marcar «Descargar XML» en el portal y guardar el XML cuando venga. |
+| `hey_recordatorio_desde_dia`, `hey_recordatorio_cada_dias` | El recordatorio de Hey (Hey manda el correo entre el día 1 y el 7, a veces hasta el 15). |
+| `hey_dias_reintento` | Si el banco no entrega el archivo, cuántos días seguir intentando (una vez al día, en el horario de los recordatorios) antes de pedirte que lo bajes de la app. |
+| `hey_fotos_diagnostico` | Cuando una descarga falla, el add-on deja un diagnóstico de texto (sin datos) en la carpeta de configuración, en `diagnosticos/`. Con `true` deja también una captura, con los campos del formulario vacíos. |
+| `hey_tarjeta_activo`, `hey_tarjeta_nombre`, `hey_tarjeta_nc_carpeta`, `hey_tarjeta_archivo` | La tarjeta de crédito de Hey no manda estado por correo: esta ficha solo recuerda cada mes que falta y, si das una regla en `hey_tarjeta_pdf_periodo`, renombra por mes lo que subas a mano. |
+| `hey_tarjeta_pdf_periodo` | Expresión regular con los grupos `(?P<anio>…)` y `(?P<mes>…)` que encuentra el periodo dentro del PDF de la tarjeta. Vacía: no se renombra nada. |
+
 ## Cómo ponerlo en marcha
 
 1. Instala el add-on y llena las opciones. Si tu Nextcloud tiene un certificado válido (Let's Encrypt u otro), deja `nc_huella_sha256` vacía y pasa al punto 2. Si usa un certificado propio (autofirmado), déjalo en `modo = huella`, inícialo y abre su registro: muestra la huella del certificado. Cópiala en `nc_huella_sha256`. El add-on se detiene solo.
@@ -41,11 +65,18 @@ Los avisos son solo texto (banco, mes y nombre del archivo); el PDF nunca sale p
 
 Las pruebas de un solo uso regresan `modo` a `simular` por sí solas, para que un reinicio no las repita.
 
+### Hey, paso a paso
+
+1. Con el add-on ya trabajando para BBVA, llena las opciones de Hey con `hey_activo = true` y `modo = probar-correo`; inicia. El registro lista los correos de Hey de 60 días y dice, de cada uno, «ya está en Nextcloud», «lo bajaría del portal (Gmail verificó …)» o por qué no lo abriría.
+2. `modo = probar-hey` y reinicia: baja **de verdad** el estado más reciente de cada cuenta (aunque ya lo tengas) a una subcarpeta `Prueba add-on` dentro de la carpeta de esa cuenta, y avisa por Telegram. Revisa el PDF y borra la subcarpeta.
+3. `modo = normal` y reinicia. Para que repase los correos viejos una vez (lo que ya está en Nextcloud se salta), activa también `releer_todo`.
+
 ## Cosas a saber
 
 - Cambiar `imap_carpeta` hace que el add-on empiece de cero en la carpeta nueva: avisa de lo que llegue desde ahí, no de lo viejo. (Titan pone el mismo identificador en todas sus carpetas, así que el add-on guarda también el nombre de la carpeta para notarlo.)
 - `releer_todo` sirve para probar de punta a punta sin esperar al banco: mueve un estado fuera de la carpeta de Nextcloud, activa `releer_todo`, reinicia, y el add-on lo vuelve a guardar y avisa.
 - Si Nextcloud o Home Assistant no responden en una vuelta, lo reintenta en la siguiente; los avisos pendientes se guardan.
 - La memoria del add-on (`/data/estado.json`) y sus opciones entran en los respaldos de Home Assistant. El `bancos.yml` que genera queda en la carpeta de configuración del add-on, solo para consulta.
-- El registro no muestra contraseñas.
+- El registro no muestra contraseñas, ni los datos de identidad de Hey, ni el token de las ligas.
+- El navegador de Hey corre sin cabeza, como usuario sin privilegios, con un perfil nuevo y vacío en cada descarga; solo abre la liga del correo (`https://miecu.hey.inc`). La imagen del add-on pesa más por él (unos 600–700 MB) y la primera construcción tarda 5–10 minutos.
 - Si el registro dice «No confío en el certificado de Nextcloud», el certificado es propio: saca su huella con `modo = huella`. Si dice «no coincide con la huella fijada», el certificado cambió: saca la huella nueva, o deja `nc_huella_sha256` vacía si ya es un certificado válido.

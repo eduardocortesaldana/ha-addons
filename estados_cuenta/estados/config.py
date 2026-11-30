@@ -31,6 +31,21 @@ class ReglaCorreo:
     asunto: re.Pattern | None   # el asunto debe cumplirlo; puede traer (?P<anio>) y (?P<mes>)
     texto: str | None           # texto que debe aparecer en el asunto o en el cuerpo
     guardar_adjunto: bool       # si el correo trae el PDF, guardarlo en Nextcloud
+    titular: str | None = None  # nombre que debe venir en el correo (para distinguir cuentas del mismo banco)
+    autenticado: tuple = ()     # dominios del banco que Gmail debe haber verificado (DKIM, SPF o DMARC)
+
+
+@dataclass
+class Portal:
+    """El estado no viene en el correo: viene una liga a un portal que pide datos y lo descarga."""
+    tipo: str                   # por ahora solo "hey"
+    host: str                   # único sitio que se abre (exacto, por https)
+    cuenta: str                 # primer dato que pide el portal (de .env)
+    dato2: str                  # segundo dato (de .env)
+    cuenta_env: str
+    dato2_env: str
+    xml: bool = True            # marcar «Descargar XML» y guardar el .xml si lo da
+    dias_reintento: int = 5     # si el banco no entrega, cuántos días seguir intentando (una vez al día)
 
 
 @dataclass
@@ -52,6 +67,7 @@ class Banco:
     pdf_clave_env: str | None   # nombre de la variable de .env, para avisar si falta
     correo: ReglaCorreo | None
     recordatorio: Recordatorio | None
+    portal: Portal | None = None
 
     def nombre_para(self, anio, mes):
         return self.archivo.format(anio=f"{int(anio):04d}", mes=f"{int(mes):02d}")
@@ -182,11 +198,30 @@ def cargar(ruta=None):
         if c:
             if not c.get("buzon") or not c.get("remitente"):
                 raise ErrorConfig(f'{donde}.correo: faltan "buzon" o "remitente"')
+            autenticado = c.get("autenticado") or []
+            if isinstance(autenticado, str):
+                autenticado = [autenticado]
             regla = ReglaCorreo(buzon=c["buzon"], remitente=str(c["remitente"]).strip(),
                                 asunto=_regex(c.get("asunto"), f"{donde}.correo.asunto"),
                                 texto=(c.get("texto") or None),
-                                guardar_adjunto=bool(c.get("guardar_adjunto", False)))
+                                guardar_adjunto=bool(c.get("guardar_adjunto", False)),
+                                titular=(str(c.get("titular") or "").strip() or None),
+                                autenticado=tuple(str(d).strip().lower().lstrip("@") for d in autenticado if d))
             buzones_usados.add(regla.buzon)
+        portal = None
+        p = b.get("portal")
+        if p:
+            if not regla:
+                raise ErrorConfig(f'{donde}.portal: un portal necesita también "correo" (la liga viene en el correo)')
+            if p.get("tipo", "hey") != "hey":
+                raise ErrorConfig(f'{donde}.portal.tipo desconocido: {p.get("tipo")} (solo "hey")')
+            for campo in ("host", "cuenta_env", "dato2_env"):
+                if not p.get(campo):
+                    raise ErrorConfig(f'{donde}.portal: falta "{campo}"')
+            portal = Portal(tipo="hey", host=str(p["host"]).strip().lower(),
+                            cuenta=_env(p["cuenta_env"]), dato2=_env(p["dato2_env"]),
+                            cuenta_env=p["cuenta_env"], dato2_env=p["dato2_env"],
+                            xml=bool(p.get("xml", True)), dias_reintento=max(0, int(p.get("dias_reintento", 5))))
         r = b.get("recordatorio")
         bancos.append(Banco(
             id=id_, nombre=b["nombre"], carpeta=str(b["carpeta"]).strip("/"), archivo=b["archivo"],
@@ -197,6 +232,7 @@ def cargar(ruta=None):
             pdf_clave_env=pdf.get("clave_env") or None,
             correo=regla,
             recordatorio=Recordatorio(int(r.get("desde_dia", 5)), max(1, int(r.get("cada_dias", 2)))) if r else None,
+            portal=portal,
         ))
 
     # Buzones: solo exigimos la contraseña de los que usa algún banco activo

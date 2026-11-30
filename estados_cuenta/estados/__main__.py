@@ -18,6 +18,7 @@ AYUDA = """Uso: python -m estados [opción]
   --simular             una vuelta mostrando qué haría, sin cambiar nada ni mandar avisos
   --probar-avisos       manda un aviso de prueba
   --probar-correo [N]   muestra los correos de los bancos de los últimos N días (60 por omisión)
+  --probar-hey          baja de verdad el estado más reciente de cada ficha con portal, a una subcarpeta de prueba
   --huella              muestra la huella SHA-256 del certificado de Nextcloud
   --desde-cero          olvida en qué correo iba cada buzón: avisa solo de lo que llegue desde ahora
   --releer              una vez: procesa todos los correos de la carpeta (lo que ya está en Nextcloud no se repite)
@@ -60,7 +61,9 @@ def main(args=None):
     if os.environ.get("ESTADOS_AHORA"):  # solo para pruebas: fija la fecha y hora
         ahora = datetime.fromisoformat(os.environ["ESTADOS_AHORA"]).replace(tzinfo=cfg.zona)
     srv = Servicio(cfg, est, nc, av, simular=simular, ahora=ahora,
-                   edad_min_seg=float(os.environ.get("EDAD_MIN_SEG", "120")), releer="--releer" in args)
+                   edad_min_seg=float(os.environ.get("EDAD_MIN_SEG", "120")), releer="--releer" in args,
+                   diagnosticos=os.environ.get("DIAGNOSTICOS") or None,
+                   fotos=os.environ.get("PORTAL_FOTOS", "").lower() in ("1", "true", "si", "sí"))
 
     if "--probar-avisos" in args:
         try:
@@ -79,17 +82,29 @@ def main(args=None):
             sys.exit(f"Error al revisar el correo: {e}")
         return
 
+    if "--probar-hey" in args:
+        try:
+            srv.probar_hey()
+        except Exception as e:  # noqa: BLE001
+            sys.exit(f"Error en la prueba del portal: {e}")
+        return
+
     if not cfg.bancos:
         log.warning("No hay bancos activos en bancos.yml.")
     for b in cfg.bancos:
         partes = [f'carpeta "{b.carpeta}"']
         if b.correo:
-            partes.append(f"correo de {b.correo.remitente} en {cfg.buzones[b.correo.buzon].usuario}"
+            bz = cfg.buzones[b.correo.buzon]
+            partes.append(f"correo de {b.correo.remitente} en {bz.usuario} («{bz.carpeta}»)"
                           + (" (guarda el PDF)" if b.correo.guardar_adjunto else ""))
+        if b.portal:
+            partes.append(f"lo baja del portal {b.portal.host} con el navegador"
+                          + (" (con XML)" if b.portal.xml else "")
+                          + f"; si el banco falla, reintenta hasta {b.portal.dias_reintento} días")
         if b.recordatorio:
             partes.append(f"recordatorio desde el día {b.recordatorio.desde_dia}, cada {b.recordatorio.cada_dias} días")
-        if not b.pdf_periodo:
-            partes.append("sin regla para leer el PDF")
+        if not b.pdf_periodo and not b.portal:
+            partes.append("no renombra lo que subas a mano (sin regla para leer el PDF)")
         elif b.pdf_clave_env:
             partes.append("abre los PDF con contraseña" if b.pdf_clave
                           else f"falta {b.pdf_clave_env} en .env para abrir los PDF con contraseña")

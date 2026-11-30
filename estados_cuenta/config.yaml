@@ -1,7 +1,7 @@
 name: Estados de cuenta
-version: "1.0.4"
+version: "1.1.0"
 slug: estados_cuenta
-description: Guarda en Nextcloud los estados de cuenta que llegan por correo y avisa por Telegram a través de Home Assistant
+description: Guarda en Nextcloud los estados de cuenta que llegan por correo (BBVA) o por liga al portal del banco (Hey) y avisa por Telegram a través de Home Assistant
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/estados_cuenta
 arch:
   - amd64
@@ -11,7 +11,7 @@ homeassistant_api: true
 hassio_api: true
 hassio_role: default
 map:
-  - type: addon_config
+  - type: app_config
     read_only: false
 options:
   modo: simular
@@ -38,8 +38,34 @@ options:
   zona_horaria: America/Mexico_City
   empezar_de_cero: false
   releer_todo: false
+  hey_activo: false
+  gmail_usuario: ""
+  gmail_clave: ""
+  hey_remitente: hey.inc
+  hey_empresa_titular: ""
+  hey_empresa_cuenta: ""
+  hey_empresa_dato2: ""
+  hey_empresa_carpeta_correo: Bancos/Hey Empresa/Estados de cuenta
+  hey_empresa_nc_carpeta: Estados de cuenta/Hey Empresa
+  hey_empresa_archivo: "{anio}-{mes} Hey Empresa.pdf"
+  hey_personal_titular: ""
+  hey_personal_cuenta: ""
+  hey_personal_dato2: ""
+  hey_personal_carpeta_correo: Bancos/Hey Personal/Estados de cuenta
+  hey_personal_nc_carpeta: Estados de cuenta/Hey Personal
+  hey_personal_archivo: "{anio}-{mes} Hey Personal.pdf"
+  hey_xml: true
+  hey_recordatorio_desde_dia: 10
+  hey_recordatorio_cada_dias: 2
+  hey_dias_reintento: 5
+  hey_fotos_diagnostico: false
+  hey_tarjeta_activo: false
+  hey_tarjeta_nombre: Hey Tarjeta de crédito
+  hey_tarjeta_nc_carpeta: Estados de cuenta/Hey Tarjeta
+  hey_tarjeta_archivo: "{anio}-{mes} Hey Tarjeta.pdf"
+  hey_tarjeta_pdf_periodo: ""
 schema:
-  modo: list(normal|simular|probar-correo|probar-avisos|huella)
+  modo: list(normal|simular|probar-correo|probar-avisos|probar-hey|huella)
   imap_servidor: str
   imap_puerto: port
   imap_usuario: str
@@ -63,3 +89,29 @@ schema:
   zona_horaria: str
   empezar_de_cero: bool
   releer_todo: bool
+  hey_activo: bool
+  gmail_usuario: str?
+  gmail_clave: password?
+  hey_remitente: str?
+  hey_empresa_titular: str?
+  hey_empresa_cuenta: password?
+  hey_empresa_dato2: password?
+  hey_empresa_carpeta_correo: str?
+  hey_empresa_nc_carpeta: str?
+  hey_empresa_archivo: str?
+  hey_personal_titular: str?
+  hey_personal_cuenta: password?
+  hey_personal_dato2: password?
+  hey_personal_carpeta_correo: str?
+  hey_personal_nc_carpeta: str?
+  hey_personal_archivo: str?
+  hey_xml: bool
+  hey_recordatorio_desde_dia: int(1,28)
+  hey_recordatorio_cada_dias: int(1,15)
+  hey_dias_reintento: int(0,30)
+  hey_fotos_diagnostico: bool
+  hey_tarjeta_activo: bool
+  hey_tarjeta_nombre: str?
+  hey_tarjeta_nc_carpeta: str?
+  hey_tarjeta_archivo: str?
+  hey_tarjeta_pdf_periodo: str?

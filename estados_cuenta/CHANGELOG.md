@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.1.0
+
+- **Hey:** descarga los estados de cuenta desde la liga del correo con un navegador sin cabeza dentro del add-on (Chromium headless shell, Playwright). Solo abre ligas de correos que Gmail verificó como del banco (DKIM, SPF o DMARC de hey.inc, heybanco.com o banregio.com), que traen el nombre del titular y que van a `https://miecu.hey.inc`. Guarda el PDF y el XML. Si el banco responde 5xx insiste tres veces y, si no, reintenta una vez al día (`hey_dias_reintento`) antes de pedir que se baje de la app. Fichas para empresa y personal, y una ficha de recordatorio para la tarjeta de crédito (que no llega por correo).
+- Modo de prueba `probar-hey`: baja el estado más reciente de cada cuenta a una subcarpeta `Prueba add-on`.
+- `probar-correo` explica también los correos de Hey.
+- Diagnósticos de texto (sin datos) en la carpeta de configuración, en `diagnosticos/`; captura opcional con los campos vacíos.
+- Las carpetas sin regla de PDF ya no se intentan renombrar.
+- Mapeo `app_config` en vez de `addon_config` (mismo `/config`; quita el aviso del Supervisor).
+
 ## 1.0.4
 
 - `nc_huella_sha256` ya es opcional: con un certificado válido (por ejemplo de Let's Encrypt) se deja vacía y el add-on verifica el certificado como un navegador, así que las renovaciones no lo detienen. La huella sigue sirviendo para certificados propios (autofirmados).
