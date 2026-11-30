@@ -307,3 +307,12 @@ def test_recordatorio_mientras_reintenta(mundo):
     srv.ciclo()
     rec = [t for t in mundo.avisos.enviados if t.startswith("⏰ Hey Empresa")]
     assert len(rec) == 1 and "lo sigo intentando bajar del portal" in rec[0]
+
+
+def test_probar_hey_elige_por_fecha_no_por_uid(mundo):
+    """En una etiqueta de Gmail aplicada de golpe, el correo más nuevo puede tener el UID más bajo."""
+    LectorFalso.BUZONES["gmail_empresa"] = {1: correo_hey("[10/2026]"),
+                                            2: correo_hey("[09/2026]", fecha="Sat, 3 Oct 2026 10:00:00 -0600")}
+    LectorFalso.BUZONES["gmail_personal"] = {}
+    mundo.servicio().probar_hey()
+    assert "2026-10 Hey Empresa.pdf" in mundo.nc.carpetas["Empresa - Estados de cuenta/Hey/Prueba add-on"]

@@ -327,18 +327,19 @@ class Servicio:
             with correo.Lector(buzon) as lec:
                 uids = lec.buscar(correo.termino_busqueda(b.correo.remitente), desde_fecha=desde)
                 elegido = None
-                for uid in reversed(uids):
+                for uid in uids:   # el más reciente por fecha del correo: los UID de una etiqueta no van en orden
                     msg = lec.traer(uid)
                     if msg is None:
                         continue
                     tipo, per, _, _ = self._decidir(b, msg)
-                    if tipo == "descargar" and self._es_de_esta_cuenta(b, msg):
-                        elegido = (uid, msg, per)
-                        break
+                    if tipo != "descargar" or not self._es_de_esta_cuenta(b, msg):
+                        continue
+                    if elegido is None or (per, correo.fecha(msg, self.cfg.zona)) > (elegido[2], elegido[3]):
+                        elegido = (uid, msg, per, correo.fecha(msg, self.cfg.zona))
             if not elegido:
                 print(f"  No hay correos de estado de cuenta en los últimos {dias} días.")
                 continue
-            uid, msg, per = elegido
+            uid, msg, per, _ = elegido
             print(f"  {correo.fecha(msg, self.cfg.zona):%Y-%m-%d %H:%M}  «{correo.asunto(msg)[:60]}» -> "
                   f"estado de {etiqueta_mes(*per)}; {correo.verificacion_vista(msg)}.")
             destino = f"{b.carpeta}/{subcarpeta}"
