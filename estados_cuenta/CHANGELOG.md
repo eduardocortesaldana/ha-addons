@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.1.2
+
+- `probar-hey` elige el correo más reciente por fecha (y periodo), no por el orden en que Gmail le puso la etiqueta.
+
 ## 1.1.1
 
 - Tarjeta de crédito Hey: regla incorporada para leer el periodo del PDF («Periodo: 26-oct-2026 al 25-nov-2026»); el archivo se nombra con el mes del corte (`2026-11 Hey Tarjeta.pdf`). Con `hey_tarjeta_pdf_periodo` vacía se usa esa regla; `-` apaga el renombrado.
