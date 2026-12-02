@@ -29,6 +29,7 @@ class Servicio:
         self.bajar_portal = bajar_portal or portal_hey.bajar   # intercambiable en las pruebas
         self.diagnosticos = diagnosticos or os.environ.get("DIAGNOSTICOS") or None  # carpeta de los diagnósticos
         self.fotos = fotos                # diagnóstico con captura (campos vacíos) además del texto
+        self._dichos = set()              # avisos ya mandados en esta vuelta
 
     def ahora(self):
         return self._ahora_fijo or datetime.now(self.cfg.zona)
@@ -38,6 +39,7 @@ class Servicio:
 
     # ------------------------------------------------------------------ vuelta completa
     def ciclo(self):
+        self._dichos = set()
         self.avisos.reintentar()
         for nombre, paso in (("correo", self.revisar_correo), ("portal", self.revisar_portal_pendientes),
                              ("carpetas", self.revisar_carpetas), ("recordatorios", self.revisar_recordatorios)):
@@ -64,6 +66,15 @@ class Servicio:
             if m and int(m.group("anio")) == anio and int(m.group("mes")) == mes:
                 return True
         return False
+
+    def _avisar_una_vez(self, texto):
+        """Manda el aviso, salvo que en esta vuelta ya haya salido uno idéntico: a veces el banco manda
+        el mismo correo dos veces (Hey, julio 2022: dos copias con 26 s de diferencia)."""
+        if texto in self._dichos:
+            log.info("Ese aviso ya salió en esta vuelta (correo repetido); no lo mando otra vez: %s", texto[:90])
+            return
+        self._dichos.add(texto)
+        self.avisos.enviar(texto)
 
     # ------------------------------------------------------------------ correo
     def revisar_correo(self):
@@ -142,9 +153,9 @@ class Servicio:
         elif tipo == "descargar":
             self._bajar_del_portal(b, per, msg, buzon_id, uid)
         elif tipo == "raro":
-            self.avisos.enviar(f"⚠️ {b.nombre}: llegó un correo con un PDF que no reconocí "
-                               f"(«{correo.asunto(msg)[:60]}»). Si es tu estado de cuenta, súbelo a Nextcloud; "
-                               "puede que el banco haya cambiado el formato o la contraseña.")
+            self._avisar_una_vez(f"⚠️ {b.nombre}: llegó un correo con un PDF que no reconocí "
+                                 f"(«{correo.asunto(msg)[:60]}»). Si es tu estado de cuenta, súbelo a Nextcloud; "
+                                 "puede que el banco haya cambiado el formato o la contraseña.")
 
     # ------------------------------------------------------------------ portal (Hey)
     @staticmethod
@@ -192,8 +203,8 @@ class Servicio:
             return True
         liga, motivo = self._revisar_correo_portal(b, msg)
         if motivo:
-            self.avisos.enviar(f"⚠️ {b.nombre}: llegó un correo del estado de {etiqueta}, pero {motivo}; "
-                               f"no lo abro. Si es de verdad, bájalo de la app y súbelo a Nextcloud, en {b.carpeta}.")
+            self._avisar_una_vez(f"⚠️ {b.nombre}: llegó un correo del estado de {etiqueta}, pero {motivo}; no lo "
+                                 f"abro. Si es de verdad, bájalo de la app y súbelo a Nextcloud, en {b.carpeta}.")
             self.estado.d["avisos"][clave] = self.hoy().isoformat()
             self.estado.d["portal_pendientes"].pop(clave, None)
             return False
@@ -201,13 +212,21 @@ class Servicio:
             log.info("[simulación] %s: bajaría del portal el estado de %s (%s).", b.nombre, etiqueta,
                      correo.verificacion_vista(msg))
             return True
+        pend = self.estado.d["portal_pendientes"].get(clave)
+        if not forzar and pend and pend.get("ultimo") == self.hoy().isoformat():
+            # Otra copia del correo el mismo día en que el portal ya falló: un intento por día basta.
+            if buzon_id is not None and uid is not None:
+                pend["buzon"], pend["uid"] = buzon_id, int(uid)   # el reintento usará la copia más nueva
+            log.info("%s: hoy ya intenté bajar del portal el estado de %s; lo vuelvo a intentar mañana.",
+                     b.nombre, etiqueta)
+            return False
         try:
             archivos, intentos = self.bajar_portal(liga, b.portal.cuenta, b.portal.dato2, xml=b.portal.xml,
                                                    diag_carpeta=self.diagnosticos,
                                                    diag_nombre=f"{b.id} {anio:04d}-{mes:02d}", foto=self.fotos)
         except portal_hey.LigaCaducada:
-            self.avisos.enviar(f"📬 {b.nombre}: ya salió tu estado de {etiqueta}, pero la liga del correo ya no "
-                               f"sirve. Bájalo de la app y súbelo a Nextcloud, en {b.carpeta}.")
+            self._avisar_una_vez(f"📬 {b.nombre}: ya salió tu estado de {etiqueta}, pero la liga del correo ya no "
+                                 f"sirve. Bájalo de la app y súbelo a Nextcloud, en {b.carpeta}.")
             self.estado.d["avisos"][clave] = self.hoy().isoformat()
             self.estado.d["portal_pendientes"].pop(clave, None)
             return False
@@ -363,8 +382,8 @@ class Servicio:
             self.avisos.enviar(f"✅ {b.nombre}: llegó por correo tu estado de {etiqueta} "
                                f"y lo guardé en Nextcloud como «{destino}».")
         else:
-            self.avisos.enviar(f"📬 {b.nombre}: ya salió tu estado de cuenta de {etiqueta}. "
-                               f"Descárgalo y súbelo a Nextcloud, en {b.carpeta}.{nota}")
+            self._avisar_una_vez(f"📬 {b.nombre}: ya salió tu estado de cuenta de {etiqueta}. "
+                                 f"Descárgalo y súbelo a Nextcloud, en {b.carpeta}.{nota}")
         self.estado.d["avisos"][clave] = self.hoy().isoformat()
 
     def probar_correo(self, dias=60):

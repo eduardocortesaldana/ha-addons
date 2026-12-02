@@ -76,6 +76,7 @@ Las pruebas de un solo uso regresan `modo` a `simular` por sí solas, para que u
 - Cambiar `imap_carpeta` hace que el add-on empiece de cero en la carpeta nueva: avisa de lo que llegue desde ahí, no de lo viejo. (Titan pone el mismo identificador en todas sus carpetas, así que el add-on guarda también el nombre de la carpeta para notarlo.)
 - `releer_todo` sirve para probar de punta a punta sin esperar al banco: mueve un estado fuera de la carpeta de Nextcloud, activa `releer_todo`, reinicia, y el add-on lo vuelve a guardar y avisa.
 - Si Nextcloud o Home Assistant no responden en una vuelta, lo reintenta en la siguiente; los avisos pendientes se guardan.
+- Si el banco manda el mismo correo dos veces, avisa una sola vez (desde 1.1.3), y si el portal ya falló ese día con ese mes, la copia repetida no lo vuelve a intentar: queda para el reintento del día siguiente.
 - La memoria del add-on (`/data/estado.json`) y sus opciones entran en los respaldos de Home Assistant. El `bancos.yml` que genera queda en la carpeta de configuración del add-on, solo para consulta.
 - El registro no muestra contraseñas, ni los datos de identidad de Hey, ni el token de las ligas.
 - El navegador de Hey corre sin cabeza, como usuario sin privilegios, con un perfil nuevo y vacío en cada descarga; solo abre la liga del correo (`https://miecu.hey.inc`). La imagen del add-on pesa más por él (unos 600–700 MB) y la primera construcción tarda 5–10 minutos.
