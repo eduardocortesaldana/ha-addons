@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.1.3
+
+- Si el banco manda el mismo correo dos veces, el aviso (⚠️ o 📬) sale una sola vez por vuelta; un aviso distinto del mismo mes sí sale.
+- Si el portal ya falló hoy con ese mes, una copia repetida del correo no lo vuelve a intentar ni gasta un día de reintentos; el reintento del día siguiente usa la copia más nueva.
+
 ## 1.1.2
 
 - `probar-hey` elige el correo más reciente por fecha (y periodo), no por el orden en que Gmail le puso la etiqueta.

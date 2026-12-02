@@ -316,3 +316,54 @@ def test_probar_hey_elige_por_fecha_no_por_uid(mundo):
     LectorFalso.BUZONES["gmail_personal"] = {}
     mundo.servicio().probar_hey()
     assert "2026-10 Hey Empresa.pdf" in mundo.nc.carpetas["Empresa - Estados de cuenta/Hey/Prueba add-on"]
+
+
+# ---------------------------------------------------------------- correos repetidos (1.1.3)
+def test_correo_repetido_avisa_una_vez(mundo, caplog):
+    """Hey mandó dos veces el correo de julio 2022 (portal viejo): un solo ⚠️ por vuelta."""
+    viejo = "https://miecu.banregio.com/#/x"
+    LectorFalso.BUZONES["gmail_empresa"] = {1: correo_hey("[07/2022]", liga=viejo),
+                                            2: correo_hey("[07/2022]", liga=viejo)}
+    srv = mundo.servicio()
+    srv.releer = True
+    with caplog.at_level("INFO"):
+        srv.ciclo()
+    assert len(mundo.avisos.enviados) == 1 and mundo.avisos.enviados[0].startswith("⚠️ Hey Empresa")
+    assert "ya salió en esta vuelta" in caplog.text
+    srv.releer = True
+    srv.ciclo()                                   # otra vuelta (releer otra vez): vuelve a avisar, una vez
+    assert len(mundo.avisos.enviados) == 2
+
+
+def test_aviso_distinto_del_mismo_mes_si_sale(mundo):
+    """Solo se calla un aviso idéntico: un correo dudoso no tapa a otro con otro problema ni al bueno."""
+    LectorFalso.BUZONES["gmail_empresa"] = {
+        1: correo_hey("[10/2026]", auth="mx.google.com; dkim=pass header.i=@malo.com"),
+        2: correo_hey("[10/2026]", liga="https://miecu.banregio.com/#/x"),
+        3: correo_hey("[10/2026]"),
+    }
+    srv = mundo.servicio()
+    srv.releer = True
+    srv.ciclo()
+    textos = mundo.avisos.enviados
+    assert len(textos) == 3 and textos[0].startswith("⚠️") and textos[1].startswith("⚠️")
+    assert textos[2].startswith("✅ Hey Empresa: llegó tu estado de octubre 2026")
+    assert len(mundo.llamadas) == 1
+
+
+def test_correo_repetido_no_insiste_en_el_portal(mundo):
+    """Si el portal ya falló hoy, la copia repetida no lo vuelve a intentar ni gasta un día de reintentos;
+    el reintento de mañana usa la copia más nueva."""
+    LectorFalso.BUZONES["gmail_empresa"] = {9: correo_hey("[10/2026]"), 10: correo_hey("[10/2026]")}
+    mundo.portal = [Falla("x 504"), [("estado.pdf", b"%PDF-1.4 ok", "PDF")]]
+    srv = mundo.servicio()
+    srv.releer = True
+    srv.ciclo()
+    assert len(mundo.llamadas) == 1
+    pend = mundo.estado.d["portal_pendientes"]["hey_empresa|2026-10"]
+    assert pend["intentos"] == 1 and pend["uid"] == 10
+    assert len(mundo.avisos.enviados) == 1 and mundo.avisos.enviados[0].startswith("📬 Hey Empresa: ya salió")
+    mundo.ahora += timedelta(days=1)
+    mundo.servicio().ciclo()                      # día 2: reintento con la copia 10
+    assert len(mundo.llamadas) == 2 and mundo.avisos.enviados[-1].startswith("✅ Hey Empresa")
+    assert mundo.estado.d["portal_pendientes"] == {}
