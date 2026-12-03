@@ -4,8 +4,9 @@ Los nombres de archivo que trae el correo nunca se usan para guardar nada (solo 
 se abren en memoria, con límites de tamaño y de número de archivos. Los PDF se ignoran: el add-on genera
 su propio PDF a partir del XML.
 
-Un XML con contraseña dentro de un ZIP se intenta abrir con las claves que se pasen (tus RFC: así lo manda
-Telcel). El cifrado de siempre (ZipCrypto) lo abre zipfile; el AES de WinZip, pyzipper.
+Un XML con contraseña dentro de un ZIP se intenta abrir con las claves que se pasen (tus RFC, completos y sin
+homoclave: así lo mandan Telcel y BBVA). El cifrado de siempre (ZipCrypto) lo abre zipfile; el AES de WinZip,
+pyzipper.
 """
 import io
 import zipfile

@@ -552,3 +552,19 @@ def test_historial_cuenta_los_zip_que_no_abren(mundo):
     mundo.llegar(4, cerrado, "admin@ejemplo.mx", "Bancos/BBVA")
     srv.ciclo()
     assert len(mundo.avisos.enviados) == 1   # ya lo dijo el resumen
+
+
+def test_zip_con_rfc_sin_homoclave(mundo):   # BBVA: el XML del estado de cuenta, con AES y el RFC sin homoclave
+    mundo.llegar(0, correo(), "admin@ejemplo.mx", "Bancos/BBVA")
+    srv = preparar(mundo)
+    conocer(mundo)
+    zip_bbva = zip_cifrado([("F.xml", cfdi())], RFC_EMPRESA[:-3], aes=True)
+    mundo.llegar(1, correo([("estado.zip", zip_bbva, "application/zip")]), "admin@ejemplo.mx", "Bancos/BBVA")
+    srv.ciclo()
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3 and mundo.avisos.enviados == []
+
+
+def test_claves_zip(mundo):
+    claves = mundo.servicio()._claves_zip()
+    assert claves[:4] == [RFC_EMPRESA, RFC_EMPRESA.lower(), RFC_EMPRESA[:-3], RFC_EMPRESA[:-3].lower()]
+    assert RFC_PERSONAL[:-3] in claves and len(claves) == len(set(claves)) == 8
