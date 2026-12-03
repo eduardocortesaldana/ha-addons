@@ -1,7 +1,7 @@
 import io
 import zipfile
 
-from muestras import cfdi, correo, zip_con
+from muestras import RFC_EMPRESA, cfdi, correo, zip_cifrado, zip_con
 
 from facturas import adjuntos
 
@@ -79,3 +79,36 @@ def test_extension():
     assert adjuntos.extension("A.XML") == "xml" and adjuntos.extension("factura.pdf.exe") == "exe"
     assert adjuntos.extension("sin_extension") == "" and adjuntos.extension("raro.exe. ") == "exe"
     assert zipfile.is_zipfile(io.BytesIO(zip_con([("a", b"b")])))
+
+
+CLAVES = [RFC_EMPRESA, RFC_EMPRESA.lower()]
+
+
+def test_zip_con_contrasena_rfc_se_abre():   # así manda Telcel sus facturas
+    datos = zip_cifrado([("a.xml", cfdi()), ("a.pdf", b"%PDF-1.4")], RFC_EMPRESA)
+    assert adjuntos.revisar_zip(datos, "z.zip").xmls == []          # sin claves no se puede
+    rev = adjuntos.revisar_zip(datos, "telcel.zip", CLAVES)
+    assert [x for _, x in rev.xmls] == [cfdi()] and rev.notas == []
+
+
+def test_zip_con_rfc_en_minusculas():
+    rev = adjuntos.revisar_zip(zip_cifrado([("a.xml", cfdi())], RFC_EMPRESA.lower()), "z.zip", CLAVES)
+    assert [x for _, x in rev.xmls] == [cfdi()]
+
+
+def test_zip_aes_con_rfc():
+    rev = adjuntos.revisar_zip(zip_cifrado([("a.xml", cfdi())], RFC_EMPRESA, aes=True), "z.zip", CLAVES)
+    assert [x for _, x in rev.xmls] == [cfdi()] and rev.notas == []
+
+
+def test_zip_con_otra_contrasena():
+    for aes, tipo in ((False, "ZipCrypto"), (True, "AES")):
+        rev = adjuntos.revisar_zip(zip_cifrado([("a.xml", cfdi())], "otra-clave-1234", aes=aes), "banco.zip", CLAVES)
+        assert rev.xmls == []
+        assert rev.notas == [f"XML con contraseña dentro de banco[.]zip: no abrió con tus RFC (cifrado {tipo})"]
+
+
+def test_correo_con_zip_cifrado():
+    msg = correo([("factura.zip", zip_cifrado([("F.xml", cfdi())], RFC_EMPRESA), "application/zip")])
+    assert [x for _, x in adjuntos.revisar_correo(msg, CLAVES).xmls] == [cfdi()]
+    assert adjuntos.revisar_correo(msg).xmls == []

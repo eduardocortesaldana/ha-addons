@@ -3,10 +3,19 @@
 Los nombres de archivo que trae el correo nunca se usan para guardar nada (solo para el registro), y los ZIP
 se abren en memoria, con límites de tamaño y de número de archivos. Los PDF se ignoran: el add-on genera
 su propio PDF a partir del XML.
+
+Un XML con contraseña dentro de un ZIP se intenta abrir con las claves que se pasen (tus RFC: así lo manda
+Telcel). El cifrado de siempre (ZipCrypto) lo abre zipfile; el AES de WinZip, pyzipper.
 """
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass, field
+
+try:
+    import pyzipper
+except ImportError:  # pragma: no cover - sin pyzipper solo se abre el cifrado de siempre
+    pyzipper = None
 
 from .cfdi import MAX_XML
 from .nombres import desarmar
@@ -17,6 +26,9 @@ MAX_ENTRADAS = 50
 
 TIPOS_XML = {"application/xml", "text/xml"}
 TIPOS_ZIP = {"application/zip", "application/x-zip-compressed", "application/x-zip"}
+AES = 99   # método de las entradas con cifrado AES de WinZip
+# Lo que puede pasar al leer una entrada (con una clave equivocada: RuntimeError, CRC o zlib)
+ERRORES_ZIP = (zipfile.BadZipFile, RuntimeError, ValueError, OSError, EOFError, NotImplementedError, zlib.error)
 
 # Programas, scripts, discos, accesos directos, páginas y documentos con macros: nada de esto es una factura
 PELIGROSAS = {
@@ -45,6 +57,7 @@ class Revision:
     xmls: list = field(default_factory=list)        # (de dónde salió, bytes)
     peligrosos: list = field(default_factory=list)  # «factura[.]exe (programa de Windows)»
     notas: list = field(default_factory=list)       # cosas raras para el registro
+    cerrados: int = 0                               # XML con contraseña que no se pudieron abrir
 
 
 def extension(nombre):
@@ -59,7 +72,44 @@ def _peligro(nombre, tipo=""):
     return TIPOS_PELIGROSOS.get(str(tipo or "").lower(), "")
 
 
-def revisar_zip(datos, nombre_zip="archivo.zip"):
+def _variantes(claves):
+    """Las claves como bytes; una con Ñ o & se prueba en UTF-8 y en Latin-1 (cada programa ZIP usa una)."""
+    vistas = []
+    for c in claves:
+        for cod in ("utf-8", "latin-1"):
+            b = str(c).encode(cod, "ignore")
+            if b and b not in vistas:
+                vistas.append(b)
+    return vistas
+
+
+def _leer(datos, zf, zi, claves):
+    """(contenido, None) si se pudo leer la entrada, o (None, por qué no)."""
+    if not zi.flag_bits & 0x1:
+        try:
+            with zf.open(zi) as f:
+                return f.read(MAX_XML + 1), None   # por si el tamaño declarado miente
+        except ERRORES_ZIP:
+            return None, "no pude leer un XML del ZIP"
+    aes = zi.compress_type == AES
+    if aes and pyzipper is None:
+        return None, "cifrado AES, no lo puedo leer"
+    if not claves:
+        return None, "no lo puedo leer"
+    for clave in _variantes(claves):
+        try:
+            if aes:
+                with pyzipper.AESZipFile(io.BytesIO(datos)) as za, za.open(zi.filename, pwd=clave) as f:
+                    return f.read(MAX_XML + 1), None
+            with zf.open(zi, pwd=clave) as f:
+                return f.read(MAX_XML + 1), None   # hasta el final: ahí se revisa el CRC (o el HMAC en AES)
+        except ERRORES_ZIP:
+            continue
+    return None, f"no abrió con tus RFC (cifrado {'AES' if aes else 'ZipCrypto'})"
+
+
+def revisar_zip(datos, nombre_zip="archivo.zip", claves=()):
+    """Los XML (y los peligros) de un ZIP. `claves`: contraseñas que se prueban si un XML viene cifrado."""
     rev = Revision()
     try:
         zf = zipfile.ZipFile(io.BytesIO(datos))
@@ -84,9 +134,6 @@ def revisar_zip(datos, nombre_zip="archivo.zip"):
             continue
         if extension(nombre) != "xml":
             continue
-        if zi.flag_bits & 0x1:
-            rev.notas.append(f"XML con contraseña dentro de {desarmar(nombre_zip, 40)}: no lo puedo leer")
-            continue
         if zi.file_size > MAX_XML:
             rev.notas.append("XML demasiado grande dentro de un ZIP")
             continue
@@ -94,11 +141,12 @@ def revisar_zip(datos, nombre_zip="archivo.zip"):
         if total > MAX_ZIP_TOTAL:
             rev.notas.append("el ZIP descomprime demasiado; dejo de leerlo")
             break
-        try:
-            with zf.open(zi) as f:
-                contenido = f.read(MAX_XML + 1)   # por si el tamaño declarado miente
-        except (zipfile.BadZipFile, RuntimeError, ValueError, OSError, NotImplementedError):
-            rev.notas.append("no pude leer un XML del ZIP")
+        contenido, problema = _leer(datos, zf, zi, claves)
+        if contenido is None:
+            if zi.flag_bits & 0x1:
+                problema = f"XML con contraseña dentro de {desarmar(nombre_zip, 40)}: {problema}"
+                rev.cerrados += 1
+            rev.notas.append(problema)
             continue
         if len(contenido) > MAX_XML:
             rev.notas.append("XML demasiado grande dentro de un ZIP")
@@ -107,8 +155,8 @@ def revisar_zip(datos, nombre_zip="archivo.zip"):
     return rev
 
 
-def revisar_correo(msg):
-    """Las posibles facturas y los adjuntos peligrosos de un correo."""
+def revisar_correo(msg, claves=()):
+    """Las posibles facturas y los adjuntos peligrosos de un correo (`claves`: para los ZIP con contraseña)."""
     rev = Revision()
     for parte in msg.walk():
         if parte.is_multipart():
@@ -141,8 +189,9 @@ def revisar_correo(msg):
             else:
                 rev.notas.append(f"XML demasiado grande: {desarmar(nombre, 40)}")
         else:
-            z = revisar_zip(datos, nombre or "archivo.zip")
+            z = revisar_zip(datos, nombre or "archivo.zip", claves)
             rev.xmls += z.xmls
             rev.peligrosos += z.peligrosos
             rev.notas += z.notas
+            rev.cerrados += z.cerrados
     return rev
