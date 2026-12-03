@@ -4,7 +4,7 @@ Revisa cada 10 minutos tus buzones (por IMAP, en solo lectura: no marca nada com
 
 ## Qué hace con cada factura
 
-1. **Toma solo el XML**, adjunto o dentro de un ZIP. El PDF que manda el proveedor nunca se guarda: el add-on genera **su propio PDF** a partir del XML, así que nada de terceros llega a tu PC por Nextcloud. El original sigue en el correo.
+1. **Toma solo el XML**, adjunto o dentro de un ZIP. Si el ZIP trae contraseña, la intenta con tus RFC, en mayúsculas y en minúsculas (así manda Telcel sus facturas); si no abre, te avisa una vez por carpeta del correo para que la bajes y la dejes en `Por importar`. El PDF que manda el proveedor nunca se guarda: el add-on genera **su propio PDF** a partir del XML, así que nada de terceros llega a tu PC por Nextcloud. El original sigue en el correo.
 2. **La reparte por los RFC del XML**, no por el buzón:
    - recibida por la empresa → `<carpeta de la empresa>/Recibidas/AAAA/`
    - emitida por la empresa → `<carpeta de la empresa>/Emitidas/AAAA/`
@@ -21,7 +21,7 @@ Revisa cada 10 minutos tus buzones (por IMAP, en solo lectura: no marca nada com
 - **Correos falsos:** el remitente de un correo se puede falsificar; un registro en el SAT, no. Por eso la defensa es la consulta al SAT y la pregunta por cada emisor nuevo, no el remitente.
 - **El add-on no tiene IA:** no sigue instrucciones escritas en un correo; solo saca datos de un XML con formato fijo.
 - **XML:** se lee con `defusedxml` (sin DTD, entidades ni referencias externas), con límite de tamaño, y se rechaza si trae hojas de estilo u otras instrucciones de procesamiento. Cada dato (UUID, RFC, importes, fecha) se valida antes de usarse.
-- **ZIP:** se abre en memoria, con límite de tamaño y de número de archivos; de adentro solo se leen los `.xml`. Los nombres de archivo que traen los correos nunca se usan para guardar nada.
+- **ZIP:** se abre en memoria, con límite de tamaño y de número de archivos; de adentro solo se leen los `.xml`. Las únicas contraseñas que prueba son tus RFC, que no son secretos (van en cada factura). Los nombres de archivo que traen los correos nunca se usan para guardar nada.
 - **Nombres, avisos y tabla:** el nombre del emisor se limpia (solo letras, números y espacios); los avisos van como texto plano, sin ligas que se puedan abrir; en la tabla todo se escribe como texto, nunca como fórmula.
 - **Adjuntos peligrosos:** si a un buzón llega un programa, script, acceso directo, imagen de disco, página web o documento con macros (suelto o dentro de un ZIP), te avisa una vez: «correo sospechoso, no lo abras».
 - **Permisos mínimos:** el código no tiene funciones para mandar, mover ni borrar correos, ni para borrar archivos en Nextcloud; corre como usuario sin privilegios, separado del add-on de estados de cuenta, con sus propias contraseñas.
@@ -82,6 +82,7 @@ La primera vez que el add-on ve una carpeta solo toma nota de dónde va; lo ante
 - ⚠️ Un emisor en la lista del SAT de operaciones simuladas (69-B).
 - ⚠️ Un XML de factura que no se pudo leer, o con contenido peligroso.
 - ⚠️ Un correo con un adjunto peligroso.
+- 🔒 Una factura en un ZIP con contraseña que no abrió con tus RFC (una vez por carpeta del correo).
 - ⚠️ No encuentro en Nextcloud la carpeta de un dueño (no guardo nada hasta que esté).
 - ⚠️ Nextcloud rechazó la contraseña (de inmediato), o Nextcloud, un buzón o una carpeta del correo fallan desde hace más de 12 horas (en horario). Y ✅ cuando se arregla.
 - 📚 El resumen del historial.

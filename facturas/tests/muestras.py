@@ -85,3 +85,31 @@ def zip_con(archivos):
         for nombre, datos in archivos:
             z.writestr(nombre, datos)
     return b.getvalue()
+
+
+def zip_cifrado(archivos, clave, aes=False):
+    """ZIP con contraseña: AES de WinZip (con pyzipper) o el cifrado de siempre, ZipCrypto (con el programa zip)."""
+    import io
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    import pytest
+    if aes:
+        import pyzipper
+        b = io.BytesIO()
+        with pyzipper.AESZipFile(b, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+            z.setpassword(clave.encode())
+            for nombre, datos in archivos:
+                z.writestr(nombre, datos)
+        return b.getvalue()
+    if not shutil.which("zip"):
+        pytest.skip("falta el programa zip para armar un ZIP con ZipCrypto")
+    with tempfile.TemporaryDirectory() as d:
+        for nombre, datos in archivos:
+            with open(os.path.join(d, nombre), "wb") as f:
+                f.write(datos)
+        subprocess.run(["zip", "-q", "-P", clave, "z.zip"] + [n for n, _ in archivos], cwd=d, check=True)
+        with open(os.path.join(d, "z.zip"), "rb") as f:
+            return f.read()

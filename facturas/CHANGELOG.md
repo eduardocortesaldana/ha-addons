@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.1.3
+
+- Un XML con contraseña dentro de un ZIP se intenta abrir con tus RFC, en mayúsculas y en minúsculas (así manda Telcel sus facturas). Abre el cifrado de siempre (ZipCrypto) y el AES de WinZip (con `pyzipper`).
+- Si no abre, avisa una sola vez por carpeta del correo («bájala y déjala en «Por importar»»). En el historial no avisa: lo dice en el resumen, con cuántos correos de cada carpeta.
+
 ## 0.1.2
 
 - El registro ya no se llena con los detalles internos de la letra de cada PDF (unos 45 renglones por factura).

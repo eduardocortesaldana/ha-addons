@@ -52,6 +52,7 @@ class Servicio:
         self.sucias = set()          # (dueño, lado, año) de las tablas por rehacer
         self.callado = False         # historial: sin un aviso por factura, un resumen al final
         self.resumen = Counter()
+        self.zip_cerrados = Counter()  # historial: (usuario, buzón, carpeta) -> correos con un ZIP que no abrió
         self._listados = {}
         self._sat_vuelta = {}
         self._pendientes_mem = {}    # en simulación, los XML que esperan al SAT no se escriben a disco
@@ -141,6 +142,11 @@ class Servicio:
             log.info("%s", texto or f"Ya se arregló: {clave}")
             if texto:
                 self._avisar(texto)
+
+    @staticmethod
+    def _carpeta_visible(nombre, largo=60):
+        """El nombre de una carpeta de tu correo para un aviso (como en los demás avisos, con sus diagonales)."""
+        return "".join(c for c in str(nombre) if c.isprintable())[:largo]
 
     @staticmethod
     def _error(e, largo=160):
@@ -243,6 +249,7 @@ class Servicio:
         if historial:
             self.callado = True
             self.resumen = Counter()
+            self.zip_cerrados = Counter()
             log.info("Historial: reviso todos los correos desde el %s (sin avisos por factura).",
                      self.cfg.historial_desde.isoformat())
         fallas = []
@@ -251,7 +258,7 @@ class Servicio:
                 with self.Lector(b) as lec:
                     for crudo, nombre in lec.carpetas():
                         clave = f"carpeta|{b.usuario}|{nombre}"
-                        visible = nombres.desarmar(nombre, 60)
+                        visible = self._carpeta_visible(nombre)
                         try:
                             self._revisar_carpeta(lec, b, crudo, nombre, historial)
                         except Exception as e:  # noqa: BLE001
@@ -305,15 +312,41 @@ class Servicio:
                 hecho = max(hecho, uid)
         self.estado.d["buzones"][clave] = {"uidvalidity": uv, "ultimo_uid": max([ultimo] + uids)}
 
+    def _claves_zip(self):
+        """Contraseñas que se prueban en un ZIP con contraseña: tus RFC, en mayúsculas y en minúsculas (así manda
+        Telcel sus facturas). No son secretas: van en cada factura."""
+        claves = []
+        for d in self.cfg.duenios.values():
+            for c in (d.rfc, d.rfc.lower()):
+                if c not in claves:
+                    claves.append(c)
+        return claves
+
     def _procesar_correo(self, msg, b, carpeta, uid, historial):
-        rev = adjuntos.revisar_correo(msg)
+        rev = adjuntos.revisar_correo(msg, self._claves_zip())
         origen = f"{b.corto} «{carpeta}»"
         for nota in rev.notas:
             log.info("%s, correo %s: %s", origen, uid, nota)
         if rev.peligrosos and self.cfg.adjuntos_peligrosos and not historial:
             self._aviso_peligroso(msg, b, carpeta, uid, rev.peligrosos)
+        if rev.cerrados:
+            if historial:
+                self.zip_cerrados[(b.usuario, b.corto, carpeta)] += 1
+            else:
+                self._aviso_zip_cerrado(b, carpeta)
         for _, datos in rev.xmls:
             self.procesar_xml(datos, origen=origen, confiable=False, historial=historial)
+
+    def _aviso_zip_cerrado(self, b, carpeta):
+        """Una factura en un ZIP con contraseña que no abrió con tus RFC: se avisa una sola vez por carpeta."""
+        avisados = self.estado.d["meta"].setdefault("zip_cerrado", {})
+        clave = f"{b.usuario}|{carpeta}"
+        if clave in avisados:
+            return
+        avisados[clave] = self.hoy().isoformat()
+        self._avisar(f"🔒 Facturas: a {b.corto} «{self._carpeta_visible(carpeta)}» llegó una factura en un ZIP con "
+                     "contraseña que no abrió con tus RFC, así que no la guardé. Bájala del portal de quien la "
+                     "emitió y déjala en «Por importar». De esa carpeta no te vuelvo a avisar.")
 
     def _aviso_peligroso(self, msg, b, carpeta, uid, peligrosos):
         clave = f"{b.usuario}|{carpeta}|{uid}"
@@ -783,7 +816,8 @@ class Servicio:
                 resultados = []
                 if ext in ("xml", "zip") and int(info.get("tamano") or 0) <= adjuntos.MAX_PARTE:
                     datos = self.nc.descargar(carpeta, nombre)
-                    xmls = [(nombre, datos)] if ext == "xml" else adjuntos.revisar_zip(datos, nombre).xmls
+                    xmls = [(nombre, datos)] if ext == "xml" else adjuntos.revisar_zip(datos, nombre,
+                                                                                         self._claves_zip()).xmls
                     resultados = [self.procesar_xml(x, origen="«Por importar»", confiable=True) for _, x in xmls]
                 buenas = [r for r in resultados if r in ("guardada", "por_revisar", "ya", "esperando_sat")]
                 destino = f"{POR_IMPORTAR}/Importados/{self.hoy():%Y-%m}" if buenas else f"{POR_IMPORTAR}/No reconocidos"
@@ -837,6 +871,13 @@ class Servicio:
             lineas.append(f"{c['canceladas']} ya estaban canceladas en el SAT (marcadas en la tabla).")
         if c["por_revisar"]:
             lineas.append(f"{c['por_revisar']} quedaron en «Por revisar» (te pregunté por cada una).")
+        if self.zip_cerrados:
+            avisados = self.estado.d["meta"].setdefault("zip_cerrado", {})
+            for usuario, _, carpeta in self.zip_cerrados:
+                avisados.setdefault(f"{usuario}|{carpeta}", self.hoy().isoformat())
+            lineas.append("🔒 Facturas en ZIP con contraseña que no abrieron con tus RFC: " + ", ".join(
+                f"{corto} «{self._carpeta_visible(carpeta)}» ({n})"
+                for (_, corto, carpeta), n in sorted(self.zip_cerrados.items())) + ". No las guardé.")
         if fallas:
             lineas.append(f"⚠️ No pude leer: {', '.join(fallas)}. Revisa el registro y vuelve a prender «historial» "
                           "cuando se arregle (lo que ya se guardó no se repite).")
@@ -861,7 +902,7 @@ class Servicio:
                             msg = lec.traer(uid)
                             if msg is None:
                                 continue
-                            rev = adjuntos.revisar_correo(msg)
+                            rev = adjuntos.revisar_correo(msg, self._claves_zip())
                             origen = f"{b.corto} «{nombre}»"
                             if rev.peligrosos:
                                 log.info("  ⚠️ %s, correo %s: adjunto peligroso: %s", origen, uid,

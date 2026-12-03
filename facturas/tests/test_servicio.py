@@ -2,7 +2,8 @@ import re
 from datetime import timedelta
 
 from conftest import LALO
-from muestras import RFC_EMPRESA, RFC_GAS, RFC_NUEVO, RFC_PERSONAL, UUID1, UUID2, cfdi, correo, zip_con
+from muestras import (RFC_EMPRESA, RFC_GAS, RFC_NUEVO, RFC_PERSONAL, UUID1, UUID2, cfdi, correo, zip_cifrado,
+                      zip_con)
 
 from facturas.sat import EstadoSat
 
@@ -510,3 +511,44 @@ def test_problemas_viejos_se_olvidan(mundo):
                                                                  "avisado": "2026-10-02", "visto": "2026-11-01T10:00:00-06:00"}}
     srv.ciclo()
     assert mundo.estado.d["meta"]["problemas"] == {}
+
+
+def test_factura_en_zip_con_contrasena_del_rfc(mundo):   # Telcel: la clave del ZIP es tu RFC
+    srv = preparar(mundo)
+    conocer(mundo)
+    mundo.llegar(1, correo([("factura.zip", zip_cifrado([("F.xml", cfdi())], RFC_EMPRESA), "application/zip")]))
+    mundo.llegar(2, correo([("otra.zip", zip_cifrado([("G.xml", cfdi(uuid=UUID2, receptor=(RFC_PERSONAL, "PERSONA")))],
+                                                     RFC_PERSONAL.lower(), aes=True), "application/zip")]))
+    srv.ciclo()
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3
+    assert len(mundo.nc.archivos(f"{PERSONAL}/Recibidas/2026")) == 3
+
+
+def test_zip_que_no_abre_avisa_una_vez_por_carpeta(mundo):
+    srv = preparar(mundo)
+    conocer(mundo)
+    cerrado = correo([("banco.zip", zip_cifrado([("F.xml", cfdi())], "clave-del-banco-99"), "application/zip")])
+    mundo.llegar(1, cerrado)
+    mundo.llegar(2, cerrado)
+    srv.ciclo()
+    assert len(mundo.avisos.enviados) == 1
+    texto = mundo.avisos.textos[0]
+    assert texto.startswith("🔒 Facturas: a invoice@ «INBOX» llegó una factura en un ZIP con contraseña")
+    mundo.llegar(3, cerrado)
+    srv.ciclo()
+    assert len(mundo.avisos.enviados) == 1 and mundo.nc.llamadas == []
+
+
+def test_historial_cuenta_los_zip_que_no_abren(mundo):
+    cerrado = correo([("banco.zip", zip_cifrado([("F.xml", cfdi())], "clave-del-banco-99"), "application/zip")])
+    mundo.llegar(1, cerrado, "admin@ejemplo.mx", "Bancos/BBVA")
+    mundo.llegar(2, cerrado, "admin@ejemplo.mx", "Bancos/BBVA")
+    mundo.llegar(3, con_factura(cfdi(uuid=UUID2)))
+    srv = mundo.servicio()
+    srv.ciclo(historial=True)
+    assert len(mundo.avisos.enviados) == 1
+    resumen = mundo.avisos.textos[0]
+    assert "🔒 Facturas en ZIP con contraseña que no abrieron con tus RFC: admin@ «Bancos/BBVA» (2)" in resumen
+    mundo.llegar(4, cerrado, "admin@ejemplo.mx", "Bancos/BBVA")
+    srv.ciclo()
+    assert len(mundo.avisos.enviados) == 1   # ya lo dijo el resumen
