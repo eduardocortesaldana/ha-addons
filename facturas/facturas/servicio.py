@@ -31,6 +31,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 RE_BOTON = re.compile(r"/fact_(si|no|prueba) ([0-9a-f]{8})")
 GUARDADAS = ("guardada", "por_revisar", "rechazada")   # una factura en estos estados no se vuelve a procesar
+RFC_GENERICOS = {"XAXX010101000": "público en general", "XEXX010101000": "extranjero"}
 HORAS_PROBLEMA = 12      # un buzón o Nextcloud que falla tanto tiempo seguido ya no es un tropiezo: se avisa
 
 
@@ -382,12 +383,18 @@ class Servicio:
         if not lados:
             log.info("%s: factura %s de %s para %s: no es de ninguno de tus RFC; la ignoro.",
                      origen, f.uuid[:8], f.emisor_rfc, f.receptor_rfc)
+            if self.callado:
+                self.resumen["ajenas"] += 1
+                if f.receptor_rfc in RFC_GENERICOS:
+                    self.resumen[f"generico|{f.receptor_rfc}"] += 1
             return "ajena"
         resultado = "ya"
         for duenio, lado in lados:
             r = self._procesar(f, datos, duenio, lado, origen, confiable, historial)
             if r != "ya":
                 resultado = r
+        if resultado == "ya" and self.callado:
+            self.resumen["ya"] += 1
         return resultado
 
     def _lados(self, f):
@@ -863,8 +870,13 @@ class Servicio:
             if r or e:
                 partes.append(f"{d.nombre}: {r} recibidas y {e} emitidas")
         n_hist = sum(1 for em in self.estado.d["emisores"].values() if em.get("estado") == "historial")
-        lineas = [f"📚 Historial de facturas listo (desde el {fecha_corta(self.cfg.historial_desde)}).",
-                  "; ".join(partes) + "." if partes else "No encontré facturas en ese periodo.",
+        if partes:
+            nuevas = "; ".join(partes) + "."
+        elif c["ya"]:
+            nuevas = "Nada nuevo: lo de ese periodo ya estaba guardado."
+        else:
+            nuevas = "No encontré facturas en ese periodo."
+        lineas = [f"📚 Historial de facturas listo (desde el {fecha_corta(self.cfg.historial_desde)}).", nuevas,
                   f"Emisores del historial: {n_hist}. Revisa la hoja «Emisores» de la tabla de cada año; si no "
                   "reconoces alguno, ponlo en emisores_no_reconocidos."]
         if c["esperando_sat"]:
@@ -873,6 +885,11 @@ class Servicio:
             lineas.append(f"{c['canceladas']} ya estaban canceladas en el SAT (marcadas en la tabla).")
         if c["por_revisar"]:
             lineas.append(f"{c['por_revisar']} quedaron en «Por revisar» (te pregunté por cada una).")
+        if c["ajenas"]:
+            genericas = [f"{c[f'generico|{rfc}']} a {texto} ({rfc})" for rfc, texto in RFC_GENERICOS.items()
+                         if c[f"generico|{rfc}"]]
+            lineas.append(f"{c['ajenas']} no venían a nombre de tus RFC"
+                          + (f", entre ellas {' y '.join(genericas)}" if genericas else "") + ": no las guardé.")
         if self.zip_cerrados:
             avisados = self.estado.d["meta"].setdefault("zip_cerrado", {})
             for usuario, _, carpeta in self.zip_cerrados:
