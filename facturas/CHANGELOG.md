@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - El registro ya no se llena con los detalles internos de la letra de cada PDF (unos 45 renglones por factura).
+- Al detenerlo, Home Assistant ya no lo marca como «error».
 
 ## 0.1.1
 

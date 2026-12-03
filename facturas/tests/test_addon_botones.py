@@ -94,3 +94,18 @@ def test_token_rechazado():
     e = EscuchaBotones("ws://x", "malo", queue.Queue(), crear_conexion=lambda url, timeout: con, pausa=0)
     with pytest.raises(RuntimeError, match="token"):
         e._una_conexion()
+
+
+def test_detener_termina_sin_error():
+    import os
+    import signal
+    anterior = signal.getsignal(signal.SIGTERM)
+    try:
+        addon.salida_limpia()
+        with pytest.raises(SystemExit) as fin:
+            os.kill(os.getpid(), signal.SIGTERM)
+            for _ in range(100):   # la señal llega entre dos instrucciones
+                pass
+        assert fin.value.code == 0
+    finally:
+        signal.signal(signal.SIGTERM, anterior)
