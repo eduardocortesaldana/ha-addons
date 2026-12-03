@@ -313,13 +313,15 @@ class Servicio:
         self.estado.d["buzones"][clave] = {"uidvalidity": uv, "ultimo_uid": max([ultimo] + uids)}
 
     def _claves_zip(self):
-        """Contraseñas que se prueban en un ZIP con contraseña: tus RFC, en mayúsculas y en minúsculas (así manda
-        Telcel sus facturas). No son secretas: van en cada factura."""
+        """Contraseñas que se prueban en un ZIP con contraseña: tus RFC completos (así manda Telcel sus facturas) y
+        sin homoclave (así manda BBVA el XML de su estado de cuenta), en mayúsculas y en minúsculas. No son
+        secretas: el RFC va en cada factura."""
         claves = []
         for d in self.cfg.duenios.values():
-            for c in (d.rfc, d.rfc.lower()):
-                if c not in claves:
-                    claves.append(c)
+            for c in (d.rfc, d.rfc[:-3]):
+                for v in (c, c.lower()):
+                    if v and v not in claves:
+                        claves.append(v)
         return claves
 
     def _procesar_correo(self, msg, b, carpeta, uid, historial):

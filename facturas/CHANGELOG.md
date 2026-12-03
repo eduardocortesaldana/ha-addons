@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.1.4
+
+- Los ZIP con contraseña también se intentan con tu RFC sin homoclave, en mayúsculas y en minúsculas: así manda BBVA el XML (la factura) de su estado de cuenta.
+
 ## 0.1.3
 
 - Un XML con contraseña dentro de un ZIP se intenta abrir con tus RFC, en mayúsculas y en minúsculas (así manda Telcel sus facturas). Abre el cifrado de siempre (ZipCrypto) y el AES de WinZip (con `pyzipper`).
