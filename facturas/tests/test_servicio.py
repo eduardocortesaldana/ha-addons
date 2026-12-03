@@ -568,3 +568,16 @@ def test_claves_zip(mundo):
     claves = mundo.servicio()._claves_zip()
     assert claves[:4] == [RFC_EMPRESA, RFC_EMPRESA.lower(), RFC_EMPRESA[:-3], RFC_EMPRESA[:-3].lower()]
     assert RFC_PERSONAL[:-3] in claves and len(claves) == len(set(claves)) == 8
+
+
+def test_historial_otra_vez_dice_nada_nuevo_y_cuenta_las_ajenas(mundo):
+    mundo.llegar(1, con_factura(cfdi()))
+    mundo.llegar(2, con_factura(cfdi(uuid=UUID2, receptor=("XAXX010101000", "PUBLICO EN GENERAL"))))
+    srv = mundo.servicio()
+    srv.ciclo(historial=True)
+    primero = mundo.avisos.textos[-1]
+    assert "Empresa Ejemplo: 1 recibidas y 0 emitidas." in primero
+    assert "1 no venían a nombre de tus RFC, entre ellas 1 a público en general (XAXX010101000): no las guardé." in primero
+    srv.ciclo(historial=True)
+    segundo = mundo.avisos.textos[-1]
+    assert "Nada nuevo: lo de ese periodo ya estaba guardado." in segundo and "No encontré" not in segundo

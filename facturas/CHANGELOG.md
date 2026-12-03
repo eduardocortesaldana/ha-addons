@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.1.5
+
+- El resumen del historial dice «Nada nuevo» cuando todo ya estaba guardado (antes decía «No encontré facturas»), y cuenta las facturas que no venían a nombre de tus RFC, aparte las de público en general (XAXX010101000).
+
 ## 0.1.4
 
 - Los ZIP con contraseña también se intentan con tu RFC sin homoclave, en mayúsculas y en minúsculas: así manda BBVA el XML (la factura) de su estado de cuenta.
