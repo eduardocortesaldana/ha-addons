@@ -145,6 +145,8 @@ def describir(cfg):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S")
+    for ruidoso in ("fontTools", "fpdf"):
+        logging.getLogger(ruidoso).setLevel(logging.WARNING)   # si no, cada PDF deja ~45 renglones en el registro
     o = leer_opciones()
     modo = _texto(o, "modo", "simular")
     try:

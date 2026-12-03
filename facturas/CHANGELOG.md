@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.1.2
+
+- El registro ya no se llena con los detalles internos de la letra de cada PDF (unos 45 renglones por factura).
+
 ## 0.1.1
 
 - La carpeta de cada dueño en Nextcloud (por ejemplo `Whole Ca - Facturas`) nunca se crea sola. Si no la encuentra (se dejó de compartir con el usuario del add-on o cambió de nombre), no guarda nada, te avisa (una vez al día, con las carpetas que sí ve ese usuario) y espera: los correos se quedan en el buzón y no se pierde nada. Antes la habría creado como carpeta privada del usuario del add-on, donde nadie ve las facturas.
