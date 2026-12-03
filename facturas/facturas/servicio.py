@@ -1,4 +1,4 @@
-"""El servicio. Cada vuelta:
+"""El servicio. Cada vuelta, si en Nextcloud está la carpeta de cada dueño (nunca se crea sola):
 1. revisa los buzones (solo lo nuevo, o todo desde una fecha con el historial);
 2. importa lo que dejes en «Por importar»;
 3. vuelve a consultar en el SAT las facturas que todavía no aparecían;
@@ -17,6 +17,7 @@ from email.utils import parseaddr
 from types import SimpleNamespace
 
 from . import adjuntos, cfdi, correo, nombres, pdf, tabla
+from .nextcloud import AccesoNegado, FaltaCarpeta
 
 log = logging.getLogger("facturas")
 
@@ -30,6 +31,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 RE_BOTON = re.compile(r"/fact_(si|no|prueba) ([0-9a-f]{8})")
 GUARDADAS = ("guardada", "por_revisar", "rechazada")   # una factura en estos estados no se vuelve a procesar
+HORAS_PROBLEMA = 12      # un buzón o Nextcloud que falla tanto tiempo seguido ya no es un tropiezo: se avisa
 
 
 def fecha_corta(d):
@@ -53,6 +55,7 @@ class Servicio:
         self._listados = {}
         self._sat_vuelta = {}
         self._pendientes_mem = {}    # en simulación, los XML que esperan al SAT no se escriben a disco
+        self._raices_vistas = set()  # dueños cuya carpeta ya se confirmó en el registro
 
     # ------------------------------------------------------------------ tiempo
     def ahora(self):
@@ -67,9 +70,15 @@ class Servicio:
 
     # ------------------------------------------------------------------ vuelta
     def ciclo(self, historial=False):
+        """Una vuelta. Devuelve False si no se pudo trabajar (Nextcloud no responde o falta la carpeta de un
+        dueño): entonces no se leyó ningún correo y todo se queda para la siguiente vuelta."""
         self._listados = {}
         self._sat_vuelta = {}
         self.avisos.reintentar()
+        if not self.revisar_raices():
+            self._podar()
+            self._guardar_estado()
+            return False
         for nombre, paso in (("el correo", lambda: self.revisar_correo(historial)),
                              ("«Por importar»", self.revisar_por_importar),
                              ("las facturas que esperan al SAT", self.revisar_sin_confirmar),
@@ -85,6 +94,7 @@ class Servicio:
             log.error("Al rehacer las tablas: %s", e)
         self._podar()
         self._guardar_estado()
+        return True
 
     def _guardar_estado(self):
         if not self.simular:
@@ -95,14 +105,57 @@ class Servicio:
         sosp = self.estado.d["sospechosos"]
         for k in [k for k, v in sosp.items() if str(v) < limite]:
             del sosp[k]
+        probs = self.estado.d["meta"].get("problemas") or {}
+        semana = (self.hoy() - timedelta(days=7)).isoformat()
+        for k in [k for k, v in probs.items() if not isinstance(v, dict) or str(v.get("visto", ""))[:10] < semana]:
+            del probs[k]   # p. ej. una carpeta del correo que ya no existe
+
+    # ------------------------------------------------------------------ problemas que no se arreglan solos
+    def _problema(self, clave, texto, inmediato=False):
+        """Avisa de algo que no se arregla solo: de inmediato, o cuando ya lleva HORAS_PROBLEMA horas (y en
+        horario). A lo más un aviso al día por problema."""
+        probs = self.estado.d["meta"].setdefault("problemas", {})
+        ahora = self.ahora()
+        p = probs.get(clave)
+        if not isinstance(p, dict):
+            p = probs[clave] = {"desde": ahora.isoformat(timespec="seconds"), "avisado": ""}
+        p["visto"] = ahora.isoformat(timespec="seconds")
+        if p.get("avisado") == self.hoy().isoformat():
+            return
+        try:
+            desde = datetime.fromisoformat(p["desde"])
+            if desde.tzinfo is None:
+                desde = desde.replace(tzinfo=self.cfg.zona)
+        except (KeyError, TypeError, ValueError):
+            desde = ahora
+            p["desde"] = ahora.isoformat(timespec="seconds")
+        if not inmediato and (ahora - desde < timedelta(hours=HORAS_PROBLEMA) or not self.en_horario()):
+            return
+        p["avisado"] = self.hoy().isoformat()
+        self._avisar(texto)
+
+    def _resuelto(self, clave, texto=None):
+        """El problema ya no está; si se había avisado, se dice que ya se arregló."""
+        p = (self.estado.d["meta"].get("problemas") or {}).pop(clave, None)
+        if isinstance(p, dict) and p.get("avisado"):
+            log.info("%s", texto or f"Ya se arregló: {clave}")
+            if texto:
+                self._avisar(texto)
+
+    @staticmethod
+    def _error(e, largo=160):
+        """Un error para un aviso: sin ligas que se puedan abrir."""
+        return nombres.desarmar(str(e) or type(e).__name__, largo)
 
     # ------------------------------------------------------------------ Nextcloud
-    def _listar(self, carpeta, crear=False):
+    def _listar(self, carpeta, base=None):
+        """Lo que hay en la carpeta (se recuerda durante la vuelta). Con `base` (la carpeta del dueño), si no
+        existe la crea, solo por debajo de esa."""
         if carpeta not in self._listados:
             hay = self.nc.listar(carpeta)
             if hay is None:
-                if crear and not self.simular:
-                    self.nc.asegurar_carpeta(carpeta)
+                if base and not self.simular:
+                    self.nc.asegurar_carpeta(carpeta, base)
                 hay = {}
             self._listados[carpeta] = hay
         return self._listados[carpeta]
@@ -126,12 +179,60 @@ class Servicio:
         if self.simular:
             log.info("[simulación] movería «%s» de «%s» a «%s».", nombre, desde, hacia)
             return
-        self.nc.asegurar_carpeta(f"{raiz}/{hacia}")
+        self.nc.asegurar_carpeta(f"{raiz}/{hacia}", raiz)
         try:
             self.nc.mover(f"{raiz}/{desde}", nombre, f"{raiz}/{hacia}", nombre)
         except RuntimeError as e:
             log.warning("No pude mover «%s» de «%s» a «%s»: %s", nombre, desde, hacia, e)
         self._olvidar(f"{raiz}/{desde}", f"{raiz}/{hacia}")
+
+    def revisar_raices(self):
+        """Antes de escribir nada, que en Nextcloud esté la carpeta de cada dueño. Nunca se crea sola: si una
+        carpeta compartida se dejó de compartir o cambió de nombre, crearla la volvería una carpeta privada del
+        usuario del add-on, donde nadie ve las facturas. Devuelve True si se puede trabajar; en simulación
+        siempre (solo lo dice en el registro)."""
+        usuario = (self.cfg.nextcloud or {}).get("usuario") or "del add-on"
+        faltan = []
+        try:
+            for d in self.cfg.duenios.values():
+                if self.nc.existe(d.carpeta):
+                    if d.clave not in self._raices_vistas:
+                        self._raices_vistas.add(d.clave)
+                        log.info("Nextcloud: encuentro «%s» (%s).", d.carpeta, d.nombre)
+                else:
+                    faltan.append(d)
+        except Exception as e:  # noqa: BLE001
+            if isinstance(e, AccesoNegado):
+                log.error("%s No guardo nada hasta que se arregle.", e)
+                texto = (f"⚠️ Facturas: Nextcloud rechazó la contraseña del usuario {usuario}. No guardo nada hasta "
+                         "que la arregles: genera otra contraseña de aplicación y ponla en nc_clave.")
+            else:
+                log.error("No pude revisar Nextcloud (lo intento en la próxima vuelta): %s", e)
+                texto = (f"⚠️ Facturas: Nextcloud no responde desde hace más de {HORAS_PROBLEMA} horas "
+                         f"({self._error(e)}). Las facturas esperan en el correo; no se pierde nada.")
+            self._problema("nextcloud", texto, inmediato=isinstance(e, AccesoNegado))
+            return self.simular
+        self._resuelto("nextcloud", "✅ Facturas: Nextcloud ya responde; sigo normal.")
+        if not faltan:
+            self._resuelto("carpetas", "✅ Facturas: ya encuentro las carpetas en Nextcloud; sigo normal.")
+            return True
+        for d in faltan:
+            self._raices_vistas.discard(d.clave)
+        cuales = ", ".join(f"«{d.carpeta}» ({d.nombre})" for d in faltan)
+        try:
+            veo = [nombres.desarmar(n, 40) for n in self.nc.subcarpetas("")][:8]
+        except Exception:  # noqa: BLE001
+            veo = []
+        lista = ", ".join(f"«{n}»" for n in veo) or "ninguna carpeta"
+        log.error("No encuentro en Nextcloud %s y no la creo: ¿se dejó de compartir con el usuario %s o cambió de "
+                  "nombre? El usuario %s ve: %s.", cuales, usuario, usuario, lista)
+        if self.simular:
+            log.warning("[simulación] En modo normal no guardaría nada hasta que esté esa carpeta.")
+            return True
+        self._problema("carpetas", f"⚠️ Facturas: no encuentro en Nextcloud {cuales}. No guardo nada hasta que esté; "
+                                   f"las facturas esperan en el correo. ¿Se dejó de compartir con el usuario {usuario} "
+                                   f"o cambió de nombre? Ese usuario ve: {lista}.", inmediato=True)
+        return False
 
     # ------------------------------------------------------------------ avisos
     def _avisar(self, texto, botones=None):
@@ -149,14 +250,27 @@ class Servicio:
             try:
                 with self.Lector(b) as lec:
                     for crudo, nombre in lec.carpetas():
+                        clave = f"carpeta|{b.usuario}|{nombre}"
+                        visible = nombres.desarmar(nombre, 60)
                         try:
                             self._revisar_carpeta(lec, b, crudo, nombre, historial)
                         except Exception as e:  # noqa: BLE001
                             log.error("Buzón %s, carpeta «%s»: %s", b.corto, nombre, e)
                             fallas.append(f"{b.corto} «{nombre}»")
+                            self._problema(clave, f"⚠️ Facturas: la carpeta «{visible}» de {b.corto} falla desde hace "
+                                                  f"más de {HORAS_PROBLEMA} horas ({self._error(e)}). Sus correos nuevos "
+                                                  "esperan; revisa el registro del add-on.")
+                        else:
+                            self._resuelto(clave, f"✅ Facturas: la carpeta «{visible}» de {b.corto} ya funciona.")
             except Exception as e:  # noqa: BLE001
                 log.error("Al revisar el buzón %s: %s", b.corto, e)
                 fallas.append(b.corto)
+                self._problema(f"buzon|{b.usuario}",
+                               f"⚠️ Facturas: no he podido revisar el buzón {b.corto} desde hace más de "
+                               f"{HORAS_PROBLEMA} horas ({self._error(e)}). Si es la contraseña, genera otra de "
+                               "aplicación en Titan y ponla en las opciones del add-on.")
+            else:
+                self._resuelto(f"buzon|{b.usuario}", f"✅ Facturas: el buzón {b.corto} ya funciona.")
         if historial:
             self.callado = False
             self._resumen_historial(fallas)
@@ -348,7 +462,7 @@ class Servicio:
         if self.simular:
             log.info("[simulación] guardaría %s en «%s».", base, carpeta)
         else:
-            self.nc.asegurar_carpeta(carpeta)
+            self.nc.asegurar_carpeta(carpeta, d.carpeta)
             hay = self._listar(carpeta)
             if base + ".xml" not in hay:
                 self.nc.subir(carpeta, base + ".xml", bytes(datos), "application/xml")
@@ -408,8 +522,10 @@ class Servicio:
 
     def _resolver(self, token, aprobada, como):
         """Mueve las facturas de una solicitud y anota al emisor. Devuelve el texto para el aviso."""
-        sol = self.estado.d["solicitudes"].pop(token)
+        sol = self.estado.d["solicitudes"][token]
         d = self.cfg.duenios.get(sol["duenio"])
+        if d is not None and not self.nc.existe(d.carpeta):
+            raise FaltaCarpeta(f"No encuentro la carpeta «{d.carpeta}» en Nextcloud.")
         destinos = set()
         for clave in sol["claves"]:
             reg = self.estado.d["facturas"].get(clave)
@@ -423,6 +539,7 @@ class Servicio:
             destinos.add(hacia)
             if aprobada:
                 self.sucias.add((reg["duenio"], reg["lado"], reg["anio"]))
+        del self.estado.d["solicitudes"][token]   # hasta aquí: si Nextcloud falla a la mitad, se puede volver a apretar
         quien = nombres.nombre_corto(sol.get("nombre", ""), sol["rfc"])
         if aprobada:
             if sol["motivo"] in ("nuevo", "bloqueado", "sin_sat"):
@@ -465,7 +582,14 @@ class Servicio:
             av.responder_boton(cb, "Ese aviso ya estaba resuelto.")
             return
         self._listados = {}
-        texto = self._resolver(token, accion == "si", "botón")
+        try:
+            texto = self._resolver(token, accion == "si", "botón")
+        except Exception as e:  # noqa: BLE001
+            log.error("Al resolver el botón: %s", e)
+            av.responder_boton(cb, "No pude hacerlo ahora (Nextcloud no respondió o falta la carpeta). "
+                                   "Vuelve a apretarlo en un rato.")
+            self._guardar_estado()
+            return
         av.responder_boton(cb, "Listo")
         av.editar(chat, mid, (original + "\n\n" + texto).strip())
         try:
@@ -574,15 +698,15 @@ class Servicio:
             sat = self._consultar(f)
             p["ultimo"] = self.ahora().isoformat(timespec="seconds")
             if sat is None or sat.confirmado:
-                self._soltar_pendiente(clave, p["uuid"])
                 self._decidir(f, datos, p["duenio"], p["lado"], p["origen"], p["confiable"], False, sat)
+                self._soltar_pendiente(clave, p["uuid"])   # ya guardada: si Nextcloud falló, se reintenta en una hora
                 continue
             p["resultado"] = sat.resultado
             dias = (self.hoy() - date.fromisoformat(p["primero"])).days
             if dias < self.cfg.dias_sat:
                 continue
-            self._soltar_pendiente(clave, p["uuid"])
             if sat.resultado == "no_encontrado":
+                self._soltar_pendiente(clave, p["uuid"])
                 quien = nombres.nombre_corto(f.emisor_nombre, f.emisor_rfc)
                 log.warning("%s: %s sigue sin aparecer en el SAT; no la guardo.", p["origen"],
                             self._describir(f, p["lado"]))
@@ -593,6 +717,7 @@ class Servicio:
             else:   # el SAT no respondió en todos estos días: que decida Lalo
                 d = self.cfg.duenios[p["duenio"]]
                 self._guardar(f, datos, p["duenio"], p["lado"], POR_REVISAR, p["origen"], sat, "por_revisar")
+                self._soltar_pendiente(clave, p["uuid"])
                 self._pedir_revision(f, clave, d, "sin_sat", p["origen"], sat)
 
     def revision_mensual(self):
@@ -651,7 +776,7 @@ class Servicio:
     def revisar_por_importar(self):
         for d in self.cfg.duenios.values():
             carpeta = f"{d.carpeta}/{POR_IMPORTAR}"
-            for nombre, info in sorted(self._listar(carpeta, crear=True).items()):
+            for nombre, info in sorted(self._listar(carpeta, base=d.carpeta).items()):
                 if self.ahora().timestamp() - float(info.get("modificado") or 0) < EDAD_MIN_IMPORTAR:
                     continue
                 ext = adjuntos.extension(nombre)
@@ -667,7 +792,7 @@ class Servicio:
                          ", ".join(f"{k} {v}" for k, v in sorted(cuenta.items())) or "sin facturas", destino)
                 if self.simular:
                     continue
-                self.nc.asegurar_carpeta(f"{d.carpeta}/{destino}")
+                self.nc.asegurar_carpeta(f"{d.carpeta}/{destino}", d.carpeta)
                 final = self._nombre_libre(f"{d.carpeta}/{destino}", nombre)
                 self.nc.mover(carpeta, nombre, f"{d.carpeta}/{destino}", final)
                 self._olvidar(carpeta, f"{d.carpeta}/{destino}")
@@ -687,7 +812,7 @@ class Servicio:
                 log.info("[simulación] rehacería «%s» (%s facturas).", nombre, len(regs))
                 continue
             datos = tabla.libro(regs, lado, self.estado.d["emisores"], anio, self.ahora())
-            self.nc.asegurar_carpeta(carpeta)
+            self.nc.asegurar_carpeta(carpeta, d.carpeta)
             self.nc.subir(carpeta, nombre, datos, XLSX, sobrescribir=True)
             self._olvidar(carpeta)
             log.info("Tabla «%s» al día (%s facturas).", nombre, len(regs))
@@ -723,6 +848,7 @@ class Servicio:
         """Lista lo que haría con las facturas de los correos de `dias` días, sin guardar ni avisar nada."""
         desde = self.hoy() - timedelta(days=dias)
         vistos = 0
+        self.revisar_raices()
         for b in self.cfg.buzones:
             try:
                 with self.Lector(b) as lec:

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))       # muestras
 
 from facturas.config import Buzon, Config, Duenio  # noqa: E402
 from facturas.estado import Estado  # noqa: E402
+from facturas.nextcloud import FaltaCarpeta  # noqa: E402
 from facturas.sat import EstadoSat  # noqa: E402
 from facturas.servicio import Servicio  # noqa: E402
 from muestras import RFC_EMPRESA, RFC_PERSONAL  # noqa: E402
@@ -20,11 +21,17 @@ LALO = "6923595163"
 
 
 class NextcloudFalso:
-    def __init__(self):
-        self.carpetas = {}     # carpeta -> {nombre: [bytes, modificado]}
+    """Como el Nextcloud del usuario del add-on: solo existen las carpetas compartidas de los dueños y lo que se
+    cree por debajo de ellas. `caido` (una excepción) hace fallar todo, como un Nextcloud que no responde."""
+
+    def __init__(self, raices=("Empresa - Facturas", "Personal - Facturas")):
+        self.carpetas = {r: {} for r in raices}     # carpeta -> {nombre: [bytes, modificado]}
         self.llamadas = []
+        self.caido = None
 
     def _c(self, carpeta):
+        if self.caido:
+            raise self.caido
         return carpeta.strip("/")
 
     def listar(self, carpeta):
@@ -33,14 +40,40 @@ class NextcloudFalso:
             return None
         return {n: {"etag": str(hash(d)), "modificado": m, "tamano": len(d)} for n, (d, m) in c.items()}
 
-    def asegurar_carpeta(self, carpeta):
+    def existe(self, carpeta):
+        return self._c(carpeta) in self.carpetas
+
+    def subcarpetas(self, carpeta=""):
+        base = self._c(carpeta)
+        return sorted({k[len(base) + 1 if base else 0:].split("/")[0] for k in self.carpetas
+                       if (k.startswith(base + "/") if base else True)})
+
+    def asegurar_carpeta(self, carpeta, base):
+        partes, partes_base = self._c(carpeta).split("/"), self._c(base).split("/")
+        assert partes[:len(partes_base)] == partes_base, f"«{carpeta}» no está dentro de «{base}»"
+        if "/".join(partes_base) not in self.carpetas:
+            raise FaltaCarpeta(f"No encuentro la carpeta «{base}» en Nextcloud y no la creo")
+        for i in range(len(partes_base) + 1, len(partes) + 1):
+            self.carpetas.setdefault("/".join(partes[:i]), {})
+
+    def quitar(self, carpeta):
+        """Quita una carpeta con todo lo de adentro (como dejar de compartirla); devuelve lo quitado."""
+        c = self._c(carpeta)
+        quitadas = {k: v for k, v in self.carpetas.items() if k == c or k.startswith(c + "/")}
+        for k in quitadas:
+            del self.carpetas[k]
+        return quitadas
+
+    def _crear(self, carpeta):
         partes = self._c(carpeta).split("/")
         for i in range(1, len(partes) + 1):
             self.carpetas.setdefault("/".join(partes[:i]), {})
 
     def subir(self, carpeta, nombre, datos, tipo="application/octet-stream", sobrescribir=False):
         assert "/" not in nombre and "\\" not in nombre, f"nombre con diagonal: {nombre!r}"
-        c = self.carpetas.setdefault(self._c(carpeta), {})
+        if self._c(carpeta) not in self.carpetas:
+            raise RuntimeError(f"Error 409 al subir: no existe la carpeta «{carpeta}»")   # WebDAV no crea carpetas
+        c = self.carpetas[self._c(carpeta)]
         if nombre in c and not sobrescribir:
             raise RuntimeError(f'Ya existe "{nombre}" en "{carpeta}"; no lo sobrescribo.')
         c[nombre] = [bytes(datos), 0.0]
@@ -60,7 +93,7 @@ class NextcloudFalso:
         destino[nombre_destino] = origen.pop(nombre)
 
     def poner(self, carpeta, nombre, datos, modificado=0.0):
-        self.asegurar_carpeta(carpeta)
+        self._crear(carpeta)
         self.carpetas[self._c(carpeta)][nombre] = [datos, modificado]
 
     def archivos(self, carpeta):

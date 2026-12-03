@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.1.1
+
+- La carpeta de cada dueño en Nextcloud (por ejemplo `Whole Ca - Facturas`) nunca se crea sola. Si no la encuentra (se dejó de compartir con el usuario del add-on o cambió de nombre), no guarda nada, te avisa (una vez al día, con las carpetas que sí ve ese usuario) y espera: los correos se quedan en el buzón y no se pierde nada. Antes la habría creado como carpeta privada del usuario del add-on, donde nadie ve las facturas.
+- Avisa si Nextcloud rechaza la contraseña (de inmediato), y si Nextcloud, un buzón o una carpeta del correo fallan desde hace más de 12 horas (en horario, una vez al día). Cuando se arregla, avisa que ya está.
+- Una factura que el SAT confirma justo cuando Nextcloud falla ya no se pierde: se reintenta a la hora.
+- Si un botón ✅/🚫 no se pudo completar (Nextcloud no respondió), contesta «No pude hacerlo ahora» y se puede volver a apretar; antes esa pregunta se perdía.
+- El historial espera a la primera vuelta que sí trabaja.
+- `probar-facturas` dice también si encuentra las carpetas en Nextcloud.
+
 ## 0.1.0
 
 Primera versión.

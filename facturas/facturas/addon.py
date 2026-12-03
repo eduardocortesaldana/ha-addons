@@ -191,10 +191,9 @@ def main():
     cola = queue.Queue()
     if token:
         EscuchaBotones(WEBSOCKET, token, cola).start()
-    primera = True
     while True:
-        srv.ciclo(historial=historial and primera)
-        primera = False
+        if srv.ciclo(historial=historial):
+            historial = False   # el historial corre una sola vez, en la primera vuelta que sí trabaja
         fin = time.monotonic() + cfg.revisar_cada_min * 60
         while True:
             falta = fin - time.monotonic()
