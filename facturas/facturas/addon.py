@@ -6,6 +6,7 @@ import logging
 import os
 import queue
 import re
+import signal
 import sys
 import time
 import urllib.request
@@ -128,6 +129,14 @@ def guardar_opciones(o):
         return False
 
 
+def salida_limpia():
+    """Al detener el add-on (SIGTERM) termina con código 0: si no, Home Assistant lo marca como «error»."""
+    def detener(*_):
+        log.info("Add-on detenido.")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, detener)
+
+
 def describir(cfg):
     for b in cfg.buzones:
         log.info("Buzón %s en %s: %s.", b.usuario, b.servidor,
@@ -145,6 +154,9 @@ def describir(cfg):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S")
+    for ruidoso in ("fontTools", "fpdf"):
+        logging.getLogger(ruidoso).setLevel(logging.WARNING)   # si no, cada PDF deja ~45 renglones en el registro
+    salida_limpia()
     o = leer_opciones()
     modo = _texto(o, "modo", "simular")
     try:
