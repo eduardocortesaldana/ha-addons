@@ -1,0 +1,75 @@
+name: Facturas
+version: "0.1.0"
+slug: facturas
+description: Guarda en Nextcloud las facturas (CFDI) que llegan a tus buzones, las verifica en el SAT y avisa por Telegram a través de Home Assistant
+url: https://github.com/eduardocortesaldana/ha-addons/tree/main/facturas
+arch:
+  - amd64
+startup: services
+boot: auto
+homeassistant_api: true
+hassio_api: true
+hassio_role: default
+map:
+  - type: app_config
+    read_only: false
+options:
+  modo: simular
+  imap_servidor: imap.titan.email
+  imap_puerto: 993
+  buzones:
+    - usuario: ""
+      clave: ""
+      carpetas: "*"
+  nc_url: ""
+  nc_usuario: ""
+  nc_clave: ""
+  nc_huella_sha256: ""
+  empresa_nombre: Whole Ca
+  empresa_rfc: ""
+  empresa_nc_carpeta: Whole Ca - Facturas
+  personal_nombre: Personal
+  personal_rfc: ""
+  personal_nc_carpeta: Personal - Facturas
+  avisos_servicio: telegram_bot.send_message
+  avisos_entidad: ""
+  avisos_tema: 0
+  avisos_usuarios: ""
+  consultar_sat: true
+  sat_dias_no_encontrada: 3
+  adjuntos_peligrosos: true
+  emisores_no_reconocidos: ""
+  historial: false
+  historial_desde: "2023-09-01"
+  revisar_cada_min: 10
+  zona_horaria: America/Mexico_City
+schema:
+  modo: list(normal|simular|probar-facturas|probar-avisos)
+  imap_servidor: str
+  imap_puerto: port
+  buzones:
+    - usuario: str
+      clave: password
+      carpetas: str
+  nc_url: str
+  nc_usuario: str
+  nc_clave: password
+  nc_huella_sha256: str?
+  empresa_nombre: str
+  empresa_rfc: str?
+  empresa_nc_carpeta: str
+  personal_nombre: str
+  personal_rfc: str?
+  personal_nc_carpeta: str
+  avisos_servicio: str
+  avisos_entidad: str?
+  avisos_tema: int(0,100000)?
+  avisos_usuarios: str?
+  consultar_sat: bool
+  sat_dias_no_encontrada: int(1,30)
+  adjuntos_peligrosos: bool
+  emisores_no_reconocidos: str?
+  historial: bool
+  historial_desde: str
+  revisar_cada_min: int(2,120)
+  zona_horaria: str
