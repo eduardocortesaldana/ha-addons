@@ -375,3 +375,138 @@ def test_historial_con_buzon_caido_lo_dice(mundo):
     srv = mundo.servicio()
     srv.ciclo(historial=True)
     assert "No pude leer: admin@" in mundo.avisos.enviados[-1][0]
+
+
+# ---------------------------------------------------------------- 0.1.1: la carpeta del dueño nunca se crea sola
+def test_sin_la_carpeta_del_duenio_no_crea_nada_y_avisa(mundo):
+    srv = preparar(mundo)
+    conocer(mundo)
+    compartida = mundo.nc.quitar(EMPRESA)       # p. ej. la carpeta compartida no se renombró
+    mundo.nc.carpetas["Facturas"] = {}
+    mundo.llegar(1, con_factura(cfdi()))
+    assert srv.ciclo() is False
+    assert EMPRESA not in mundo.nc.carpetas and mundo.nc.llamadas == []
+    assert mundo.estado.d["buzones"]["invoice@ejemplo.mx|INBOX"]["ultimo_uid"] == 0   # el correo espera
+    texto = mundo.avisos.enviados[0][0]
+    assert texto.startswith("⚠️ Facturas: no encuentro en Nextcloud «Empresa - Facturas» (Empresa Ejemplo)")
+    assert "ve: «Facturas», «Personal - Facturas»." in texto and "No guardo nada" in texto
+    srv._ahora = mundo.ahora + timedelta(hours=2)
+    assert srv.ciclo() is False and len(mundo.avisos.enviados) == 1               # un aviso al día
+    mundo.nc.carpetas.update(compartida)        # ya está otra vez
+    srv._ahora = mundo.ahora + timedelta(hours=3)
+    assert srv.ciclo() is True
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3
+    assert mundo.avisos.enviados[-1][0].startswith("✅ Facturas: ya encuentro las carpetas")
+
+
+def test_simular_sin_la_carpeta_solo_lo_dice(mundo):
+    mundo.nc.quitar(PERSONAL)
+    mundo.llegar(0, correo())
+    srv = mundo.servicio(simular=True)
+    assert srv.ciclo() is True
+    assert mundo.avisos.enviados == [] and PERSONAL not in mundo.nc.carpetas
+
+
+def test_historial_espera_a_que_este_la_carpeta(mundo):
+    mundo.llegar(1, con_factura(cfdi()))
+    compartida = mundo.nc.quitar(EMPRESA)
+    srv = mundo.servicio()
+    assert srv.ciclo(historial=True) is False
+    assert not any(t.startswith("📚") for t in mundo.avisos.textos)
+    mundo.nc.carpetas.update(compartida)
+    assert srv.ciclo(historial=True) is True
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3 and mundo.avisos.textos[-1].startswith("📚")
+
+
+def test_boton_sin_la_carpeta_se_puede_volver_a_apretar(mundo):
+    srv = preparar(mundo)
+    mundo.llegar(1, con_factura(cfdi(emisor=(RFC_NUEVO, "NUEVO"))))
+    srv.ciclo()
+    aviso = mundo.avisos.enviados[0]
+    compartida = mundo.nc.quitar(EMPRESA)
+    boton(mundo, srv, aviso, "si")
+    assert "No pude hacerlo ahora" in mundo.avisos.respuestas[-1][1] and mundo.avisos.ediciones == []
+    assert len(mundo.estado.d["solicitudes"]) == 1
+    assert mundo.estado.d["facturas"][f"{UUID1}|empresa|recibida"]["estado"] == "por_revisar"
+    mundo.nc.carpetas.update(compartida)
+    boton(mundo, srv, aviso, "si")
+    assert mundo.avisos.respuestas[-1] == ("cb1", "Listo")
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3 and mundo.estado.d["solicitudes"] == {}
+
+
+def test_sat_confirma_pero_nextcloud_falla_no_se_pierde(mundo):
+    srv = preparar(mundo)
+    conocer(mundo)
+    mundo.sat.respuestas[UUID1] = [EstadoSat("no_encontrado"), EstadoSat("vigente", estado="Vigente")]
+    mundo.llegar(1, con_factura(cfdi()))
+    srv.ciclo()
+    original = mundo.nc.subir
+
+    def subir(*a, **k):
+        raise RuntimeError("Nextcloud no responde")
+
+    mundo.nc.subir = subir
+    srv._ahora = mundo.ahora + timedelta(hours=1)
+    srv.ciclo()
+    assert f"{UUID1}|empresa|recibida" in mundo.estado.d["sin_confirmar"]
+    assert list(__import__("pathlib").Path(mundo.estado.carpeta, "pendientes").glob("*.xml"))
+    mundo.nc.subir = original
+    srv._ahora = mundo.ahora + timedelta(hours=2)
+    srv.ciclo()
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3 and mundo.estado.d["sin_confirmar"] == {}
+
+
+def test_nextcloud_caido_espera_y_avisa_si_sigue(mundo):
+    srv = preparar(mundo)
+    conocer(mundo)
+    mundo.nc.caido = RuntimeError("Connection refused")
+    mundo.llegar(1, con_factura(cfdi()))
+    assert srv.ciclo() is False and mundo.avisos.enviados == []
+    assert mundo.estado.d["buzones"]["invoice@ejemplo.mx|INBOX"]["ultimo_uid"] == 0
+    srv._ahora = mundo.ahora + timedelta(hours=13)          # 1 de la mañana: fuera de horario
+    srv.ciclo()
+    assert mundo.avisos.enviados == []
+    srv._ahora = mundo.ahora + timedelta(hours=22)          # 10 de la mañana
+    srv.ciclo()
+    assert mundo.avisos.textos[-1].startswith("⚠️ Facturas: Nextcloud no responde desde hace más de 12 horas")
+    mundo.nc.caido = None
+    srv._ahora = mundo.ahora + timedelta(hours=23)
+    assert srv.ciclo() is True
+    assert len(mundo.nc.archivos(f"{EMPRESA}/Recibidas/2026")) == 3
+    assert mundo.avisos.textos[-1] == "✅ Facturas: Nextcloud ya responde; sigo normal."
+
+
+def test_contrasena_de_nextcloud_rechazada_avisa_de_inmediato(mundo):
+    from facturas.nextcloud import AccesoNegado
+    srv = preparar(mundo)
+    mundo.nc.caido = AccesoNegado("Nextcloud rechazó usuario o contraseña (401)")
+    assert srv.ciclo() is False
+    assert "rechazó la contraseña" in mundo.avisos.textos[-1] and "nc_clave" in mundo.avisos.textos[-1]
+
+
+def test_buzon_caido_avisa_a_las_12_horas_y_cuando_se_arregla(mundo):
+    srv = preparar(mundo)
+    mundo.buzones["admin@ejemplo.mx"] = None   # el buzón falla al listar sus carpetas
+    for horas in (0, 6, 12):                   # 12:00, 18:00 y medianoche
+        srv._ahora = mundo.ahora + timedelta(hours=horas)
+        srv.ciclo()
+    assert mundo.avisos.enviados == []
+    srv._ahora = mundo.ahora + timedelta(hours=22)
+    srv.ciclo()
+    srv._ahora = mundo.ahora + timedelta(hours=23)
+    srv.ciclo()
+    assert len(mundo.avisos.enviados) == 1
+    assert mundo.avisos.textos[0].startswith("⚠️ Facturas: no he podido revisar el buzón admin@ desde hace más de 12")
+    mundo.buzones["admin@ejemplo.mx"] = {}
+    srv._ahora = mundo.ahora + timedelta(hours=24)
+    srv.ciclo()
+    assert mundo.avisos.textos[-1] == "✅ Facturas: el buzón admin@ ya funciona."
+    assert mundo.estado.d["meta"]["problemas"] == {}
+
+
+def test_problemas_viejos_se_olvidan(mundo):
+    srv = preparar(mundo)
+    mundo.estado.d["meta"]["problemas"] = {"carpeta|x@y|Vieja": {"desde": "2026-10-01T10:00:00-06:00",
+                                                                 "avisado": "2026-10-02", "visto": "2026-11-01T10:00:00-06:00"}}
+    srv.ciclo()
+    assert mundo.estado.d["meta"]["problemas"] == {}

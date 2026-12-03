@@ -56,7 +56,9 @@ Revisa cada 10 minutos tus buzones (por IMAP, en solo lectura: no marca nada com
 
 ## Carpetas en Nextcloud
 
-Dentro de la carpeta de cada dueño (por ejemplo `Whole Ca - Facturas`) el add-on crea:
+La carpeta de cada dueño (por ejemplo `Whole Ca - Facturas`) **nunca la crea el add-on**: si no la encuentra (se dejó de compartir con el usuario del add-on o cambió de nombre), no guarda nada, te avisa una vez al día con las carpetas que sí ve ese usuario, y espera. Los correos se quedan en el buzón; cuando la carpeta vuelve a estar, sigue donde se quedó.
+
+Dentro de ella, el add-on crea:
 
 - `Recibidas/AAAA/` y `Emitidas/AAAA/`: el XML, el PDF propio y la tabla del año.
 - `Por revisar/`: lo que espera tu respuesta; `Por revisar/No reconocidas/`: lo que dijiste que no es tuyo.
@@ -64,7 +66,7 @@ Dentro de la carpeta de cada dueño (por ejemplo `Whole Ca - Facturas`) el add-o
 
 ## Cómo ponerlo en marcha
 
-1. Instala el add-on, llena las opciones y déjalo en `modo = simular`.
+1. Instala el add-on, llena las opciones y déjalo en `modo = simular`. Al arrancar, el registro dice si encuentra en Nextcloud la carpeta de cada dueño (`Nextcloud: encuentro «Whole Ca - Facturas»`).
 2. `modo = probar-avisos`: manda un aviso de prueba con un botón; apriétalo y debe contestar «Los botones funcionan ✅».
 3. `modo = probar-facturas`: el registro muestra, para cada XML de los correos de 60 días, de quién es, qué dice el SAT y qué haría. No guarda nada.
 4. `historial = true` en `simular` y, si todo se ve bien, en `normal`: guarda lo de los buzones desde `historial_desde` y manda un resumen. Revisa la hoja «Emisores» de cada año.
@@ -80,6 +82,8 @@ La primera vez que el add-on ve una carpeta solo toma nota de dónde va; lo ante
 - ⚠️ Un emisor en la lista del SAT de operaciones simuladas (69-B).
 - ⚠️ Un XML de factura que no se pudo leer, o con contenido peligroso.
 - ⚠️ Un correo con un adjunto peligroso.
+- ⚠️ No encuentro en Nextcloud la carpeta de un dueño (no guardo nada hasta que esté).
+- ⚠️ Nextcloud rechazó la contraseña (de inmediato), o Nextcloud, un buzón o una carpeta del correo fallan desde hace más de 12 horas (en horario). Y ✅ cuando se arregla.
 - 📚 El resumen del historial.
 
 Nunca manda un aviso por cada factura normal, ni el PDF ni el XML por Telegram.
