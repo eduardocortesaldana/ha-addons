@@ -1,0 +1,22 @@
+configuration:
+  telegram_token:
+    name: Token del bot de Telegram
+    description: El token del bot nuevo que creas con @BotFather. No uses el mismo bot de Home Assistant.
+  telegram_chat_ids:
+    name: Chats permitidos
+    description: IDs de los chats que pueden mandar tickets. Si lo dejas vacío, el bot solo contesta /start con tu ID.
+  anthropic_api_key:
+    name: API key de Anthropic (opcional)
+    description: Para leer el código y el total con visión cuando el QR no se deja leer (ticket arrugado o borroso).
+  modelo_vision:
+    name: Modelo de visión
+    description: Modelo de Claude que lee los tickets. claude-haiku-5-5 es el más rápido y barato.
+  modo_prueba:
+    name: Modo prueba
+    description: Llega hasta el botón Enviar, revisa RFC y total, y NO envía. Apágalo cuando las capturas se vean bien.
+  enviar_capturas:
+    name: Mandar capturas por Telegram
+    description: Si algo no termina en factura, manda las capturas del portal al chat. Siempre se guardan en la carpeta del add-on.
+  cuentas:
+    name: Cuentas por cadena
+    description: "Una por cadena: cadena (gal), usuario y contraseña del portal, tu RFC y la estación (SIIC) que se usa cuando escribes el código a mano."

@@ -1,0 +1,6 @@
+playwright==1.66.0
+python-telegram-bot==22.8
+zxing-cpp==3.2.2
+pillow==13.0.0
+anthropic==2.20.0
+tzdata==2026.6

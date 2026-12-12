@@ -1,0 +1,43 @@
+name: Facturador de gasolina
+version: "0.1.0"
+slug: facturador_gasolina
+description: Factura tickets de gasolina a partir de una foto que le mandas a un bot de Telegram
+url: https://github.com/eduardocortesaldana/ha-addons/tree/main/facturador_gasolina
+arch:
+  - amd64
+startup: application
+boot: auto
+# Para que Home Assistant baje una imagen ya armada en GitHub en vez de armarla
+# en el mini PC, descomenta la línea de abajo.
+# Ver DOCS.md → «Imagen ya armada».
+# image: ghcr.io/eduardocortesaldana/facturador-gasolina-{arch}
+map:
+  - type: app_config
+    read_only: false
+options:
+  telegram_token: ""
+  telegram_chat_ids: []
+  anthropic_api_key: ""
+  modelo_vision: claude-haiku-5-5
+  modo_prueba: true
+  enviar_capturas: true
+  cuentas:
+    - cadena: gal
+      usuario: ""
+      contrasena: ""
+      rfc: ""
+      siic_predeterminado: ""
+schema:
+  telegram_token: password
+  telegram_chat_ids:
+    - int
+  anthropic_api_key: password?
+  modelo_vision: str
+  modo_prueba: bool
+  enviar_capturas: bool
+  cuentas:
+    - cadena: list(gal)
+      usuario: str
+      contrasena: password
+      rfc: str
+      siic_predeterminado: str?
