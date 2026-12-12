@@ -46,8 +46,10 @@ cuentas:
 
 1. Inicia el add-on y mándale `/start` a tu bot. Te contesta con tu chat id: ponlo en
    «Chats permitidos» y reinicia el add-on.
-2. Mándale la foto de un ticket reciente. En modo prueba entra al portal, llega hasta «Enviar»,
-   revisa tu RFC y el total, y **no envía**. Contesta 🧪 y te manda las capturas de cada paso.
+2. Mándale la foto de un ticket reciente. En modo prueba entra al portal, llega hasta el botón que
+   timbra («Facturar» en GAL), revisa tu RFC, el total y que en la lista solo esté ese ticket, y
+   **no le da**. Contesta 🧪 con lo que vio (RFC, TOTAL IMPORTE y a qué correo iría la factura) y te
+   manda las capturas de cada paso.
 3. Si en las capturas se ven tus datos y el botón «Enviar», apaga «Modo prueba» y reinicia.
    Desde ese momento factura de verdad.
 4. Si se atora (❌ «No llegué a la pantalla con el botón Enviar»), las capturas muestran dónde.
@@ -55,11 +57,22 @@ cuentas:
    se borran a los 30 días). Con el HTML de ese paso se ajustan los campos y botones en
    `app/cadenas/gal.py`.
 
-## Qué revisa antes de dar «Enviar»
+## Cómo factura en Grupo GAL
 
+1. Abre el link del ticket e inicia sesión solo con tu RFC («ESCRIBE TU RFC» → «ACEPTAR», con
+   «Recordarme»).
+2. El portal muestra tus datos y el ticket en «Datos a facturar» con su TOTAL IMPORTE. Si no viene,
+   escribe el código y da «Calcular».
+3. «Facturar» abre la ventana «Para finalizar complete el siguiente formulario». Su «Aceptar» timbra la
+   factura y la manda a los correos marcados en «Enviar Facturas». Solo se da ese «Aceptar»; si la
+   ventana no sale, no da ningún otro y avisa ⚠️.
+
+## Qué revisa antes de facturar
+
+- Que en la lista para facturar esté solo ese ticket (si hay otros, saldrían en la misma factura).
 - Que en la pantalla aparezca tu RFC.
-- Que aparezca el total del ticket, si se leyó con visión. Si no cuadra, no envía; si sabes que
-  está bien, usa `/forzar <código>`.
+- Que el TOTAL IMPORTE del portal sea el total del ticket, si se leyó con visión. Si no cuadra, no
+  factura; si sabes que está bien, usa `/forzar <código>`.
 - Que ese ticket no se haya facturado ya (lleva un registro propio).
 
 ## Uso diario

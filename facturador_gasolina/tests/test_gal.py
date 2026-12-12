@@ -125,3 +125,69 @@ def test_rfc_no_registrado(portal, tmp_path):
     otra = Cuenta(cadena="gal", usuario="BBB010101BBB", contrasena="", rfc="BBB010101BBB")
     r = asyncio.run(GAL(portal=url).facturar(Ticket(codigo=ps.CODIGO_OK), otra, ctx))
     assert r.estado == "error" and "RFC no está registrado" in r.mensaje, r.mensaje
+
+
+# ---------------------------------------------------------------- flujo real de GAL (FacturacionV40)
+
+def test_gal_v40_modo_prueba_se_detiene_antes_de_facturar(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=True, contrasena="")
+    assert r.estado == "prueba_ok", r.mensaje
+    assert "«Facturar»" in r.mensaje and "total $915.60 ✓" in r.mensaje and ps.CORREO in r.mensaje
+    assert estado.facturar_clics == 0 and estado.envios == 0
+
+
+def test_gal_v40_texto_sin_total_reporta_el_del_portal(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK), modo_prueba=True, contrasena="")
+    assert r.estado == "prueba_ok", r.mensaje
+    assert "total $915.60 (sin comparar con el ticket)" in r.mensaje
+    assert estado.facturar_clics == 0
+
+
+def test_gal_v40_factura_solo_con_el_aceptar_de_la_ventana(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=False, contrasena="")
+    assert r.estado == "facturado", r.mensaje
+    assert r.uuid == ps.UUID
+    assert estado.facturar_clics == 1 and estado.envios == 1
+    nombres = sorted(p.name for p in (tmp_path / "capturas").rglob("*.png"))
+    assert any("ventana-final" in n for n in nombres), nombres
+
+
+def test_gal_v40_sin_ventana_final_no_da_aceptar(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    estado.sin_ventana = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=False, contrasena="")
+    assert r.estado == "revisar", r.mensaje
+    assert estado.facturar_clics == 1 and estado.envios == 0
+
+
+def test_gal_v40_otro_ticket_en_la_lista_no_envia(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    estado.lista = [ps.CODIGO_OTRO]
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=False, contrasena="")
+    assert r.estado == "rechazado" and ps.CODIGO_OTRO in r.mensaje, r.mensaje
+    assert estado.facturar_clics == 0 and estado.envios == 0
+
+
+def test_gal_v40_total_distinto_no_envia(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=900.0), modo_prueba=False, contrasena="")
+    assert r.estado == "rechazado" and "$915.60" in r.mensaje, r.mensaje
+    assert estado.facturar_clics == 0 and estado.envios == 0
+
+
+def test_gal_v40_si_pierde_el_ticket_lo_escribe_y_calcula(portal, tmp_path):
+    estado, url = portal
+    estado.gal_v40 = True
+    estado.pierde_codebar = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=True, contrasena="")
+    assert r.estado == "prueba_ok", r.mensaje
+    assert estado.lista == [ps.CODIGO_OK] and estado.facturar_clics == 0

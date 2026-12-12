@@ -58,6 +58,63 @@ LOGIN_RFC = """
   <input type="submit" name="LoginButton" value="Iniciar Sesion" id="LoginButton">
 </div>"""
 
+# ---------------------------------------------------------------- GAL real: FacturacionV40.aspx
+RUTA_V40 = "/FACTURACION_GALCDMX/FacturacionV40.aspx"
+CORREO = "facturas@ejemplo.com"
+CODIGO_OTRO = "9999999999999"
+
+POSTBACK = """<input type="hidden" name="__EVENTTARGET" value=""><input type="hidden" name="__EVENTARGUMENT" value="">
+<script>function __doPostBack(t, a) { var f = document.forms[0]; f.__EVENTTARGET.value = t; f.__EVENTARGUMENT.value = a; f.submit(); }</script>"""
+
+
+def enlace(id_: str, texto: str, clase: str = "btn btn-primary") -> str:
+    return (f'<a id="ContentPlaceHolder1_{id_}" class="{clase}" style="display:block" '
+            f"href=\"javascript:__doPostBack('ctl00$ContentPlaceHolder1${id_}','')\"><i class=\"icon\"></i><br>{texto}</a>")
+
+
+def v40_html(notas: list[str], ventana: bool, mensaje: str = "") -> str:
+    filas = "".join(
+        f'<tr><td><input type="image" id="ContentPlaceHolder1_dgvNotasV33_btnView_{i}" alt=""></td>'
+        f"<td>{n}</td><td>23079 REGULAR MIN. 87 OCTANOS</td><td>40</td><td>19.81433</td><td>915.6</td><td>0</td></tr>"
+        for i, n in enumerate(notas)
+    )
+    total = f"{round(915.6 * len(notas), 2):g}"
+    mostrar = "block" if ventana else "none"
+    return f"""
+<div class="menu"><a href="#">Facturación 4.0</a> <a href="#">Consultar facturas</a> <a href="#">Salir</a></div>
+<h3>FACTURACIÓN 4.0</h3><h2>Codigo de cliente: 81733</h2>
+<div><b>Nombre:</b> EMPRESA DE PRUEBA<br><b>RFC:</b> {RFC}<br><b>Correo:</b> {CORREO}</div>
+<p>Código de facturación</p>
+<input type="text" id="ContentPlaceHolder1_txtnota_facturacion_codigo" name="ctl00$ContentPlaceHolder1$txtnota_facturacion_codigo" class="form-control txtnota_facturacion_codigo">
+{enlace("btnVerificaCodigo", "Calcular", "btn btn-success")}
+<p>Datos a facturar</p>
+<table id="ContentPlaceHolder1_dgvNotasV33"><tr><th></th><th>NotaID</th><th>Producto</th><th>Volumen</th><th>Precio</th><th>Total</th><th>Descuento</th></tr>{filas}</table>
+<p><b>SUB TOTAL: 792.57</b><br><b>TOTAL IVA: 123.03</b><br><b>TOTAL DESCUENTO: 0</b><br><b>TOTAL IMPORTE: {total}</b></p>
+<span class="span_btnFacturar">{enlace("btnFacturar", "Facturar")}</span>
+{enlace("btnCancelarfactura", "Cancelar", "btn btn-default")}
+<div class="ayuda"><p>¿Cómo facturar?</p>
+  <table><tr><td>250743389</td><td>34006 DIESEL</td><td>$1,150.00</td></tr><tr><td>Total:</td><td>$1,250.00</td></tr></table>
+  <p>...3234456567878989 ...sajasjk</p><p>5. Haz clic en Facturar</p></div>
+{mensaje}
+<div id="modal_confirmar" class="modal" style="display:none"><p>¿Realmente desea eliminar la nota seleccionada?</p>
+  {enlace("btnConfirmar", "Aceptar")}</div>
+<div id="modal_confirmar_factura" class="modal" style="display:{mostrar}">
+  <p>Para finalizar complete el siguiente formulario</p>
+  <label>Folio:</label> <span>A-1234</span> <label>Fecha:</label> <input id="ContentPlaceHolder1_txtFechaFact" value="12/12/2026" disabled>
+  <label>Cuenta de Pago</label> <input id="ContentPlaceHolder1_txtCuentaPago" name="ctl00$ContentPlaceHolder1$txtCuentaPago">
+  <label>Regimen Fiscal:</label> <span>601 General de Ley Personas Morales</span>
+  <label>Tipo de Relacion:</label>
+  <select id="ContentPlaceHolder1_cmbtipoRelacion"><option value="0">-- Seleccione --</option>
+    <option>04 Sustitucion de los CFDI previos</option><option>06 Factura generada por los traslados previos</option></select>
+  <label>Documento Relacionado:</label> <input id="ContentPlaceHolder1_txtUUID">
+  <input type="checkbox" id="ContentPlaceHolder1_chkEnviar" name="ctl00$ContentPlaceHolder1$chkEnviar" checked> <label>Enviar Facturas</label>
+  <table><tr><td><input type="checkbox" checked></td><td>{CORREO}</td></tr></table>
+  <div>{enlace("LinkButton1", "Cancelar", "btn btn-default")}</div>
+  <div>{enlace("btnFacturarFinProceso", "Aceptar")}</div>
+  <div style="display:none">{enlace("btnEjecutabotonEnvio", "Aceptar")}</div>
+</div>
+{POSTBACK}"""
+
 def ticket_html(codigo: str) -> str:
     return f"""
 <div id="pnlTicket">
@@ -99,6 +156,11 @@ class Estado:
     exito_en_alerta: bool = False    # el éxito llega como alert() en vez de texto
     ignora_codebar: bool = False     # el link no precarga el código: hay que escribirlo
     solo_rfc: bool = False           # se entra solo con el RFC, como el portal real
+    gal_v40: bool = False            # el flujo real: FacturacionV40 → «Facturar» → ventana → «Aceptar»
+    pierde_codebar: bool = False     # (gal_v40) tras iniciar sesión no trae el ticket: hay que «Calcular»
+    sin_ventana: bool = False        # (gal_v40) «Facturar» no abre la ventana para terminar
+    lista: list[str] = field(default_factory=list)  # (gal_v40) tickets en «Datos a facturar»
+    facturar_clics: int = 0
     logins: int = 0
     envios: int = 0
     codigos_iniciados: list[str] = field(default_factory=list)
@@ -133,13 +195,26 @@ def arrancar(estado: Estado) -> tuple[ThreadingHTTPServer, str]:
 
         def do_GET(self):  # noqa: N802
             partes = urlsplit(self.path)
+            consulta = {k.upper(): v[0] for k, v in parse_qs(partes.query).items()}
+            if partes.path.upper() == RUTA_V40.upper():
+                if not self._sesion():
+                    self._redirigir(RUTA)
+                    return
+                codigo = consulta.get("CODEBAR", "")
+                if codigo == CODIGO_OK and codigo not in estado.lista:
+                    estado.lista.append(codigo)
+                self._html(pagina(v40_html(estado.lista, False), RUTA_V40))
+                return
             if partes.path.upper() != RUTA.upper():
                 self.send_error(404)
                 return
-            consulta = {k.upper(): v[0] for k, v in parse_qs(partes.query).items()}
             if not self._sesion():
                 accion = RUTA + (f"?{partes.query}" if partes.query else "")
-                self._html(pagina(LOGIN_RFC if estado.solo_rfc else LOGIN, accion))
+                self._html(pagina(LOGIN_RFC if (estado.solo_rfc or estado.gal_v40) else LOGIN, accion))
+                return
+            if estado.gal_v40:
+                codigo = "" if estado.pierde_codebar else consulta.get("CODEBAR", "")
+                self._redirigir(RUTA_V40 + (f"?CODEBAR={codigo}" if codigo else ""))
                 return
             precargado = "" if estado.ignora_codebar else consulta.get("CODEBAR", "")
             self._html(pagina(ticket_html(precargado)))
@@ -150,7 +225,12 @@ def arrancar(estado: Estado) -> tuple[ThreadingHTTPServer, str]:
             if "btnIniciaSesion2" in datos:
                 if datos.get("txt1USer", "").strip().upper() == RFC:
                     estado.logins += 1
-                    self._redirigir(RUTA, cookie="sesion=ok; Path=/")
+                    if estado.gal_v40:
+                        codigo = {k.upper(): v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}.get("CODEBAR", "")
+                        destino = RUTA_V40 + ("" if estado.pierde_codebar or not codigo else f"?CODEBAR={codigo}")
+                        self._redirigir(destino, cookie="sesion=ok; Path=/")
+                    else:
+                        self._redirigir(RUTA, cookie="sesion=ok; Path=/")
                     return
                 self._html(pagina("<script>alert('El RFC no está registrado');</script>" + LOGIN_RFC))
                 return
@@ -165,6 +245,34 @@ def arrancar(estado: Estado) -> tuple[ThreadingHTTPServer, str]:
                 return
             if not self._sesion():
                 self._html(pagina(LOGIN))
+                return
+            objetivo = datos.get("__EVENTTARGET", "").rsplit("$", 1)[-1]
+            if objetivo == "btnVerificaCodigo":
+                codigo = datos.get("ctl00$ContentPlaceHolder1$txtnota_facturacion_codigo", "").strip()
+                estado.codigos_iniciados.append(codigo)
+                mensaje = ""
+                if codigo == CODIGO_FACTURADO:
+                    mensaje = "<script>alert('El ticket ya fue facturado anteriormente.');</script>"
+                elif codigo != CODIGO_OK:
+                    mensaje = "<p>El código de facturación no existe.</p>"
+                elif codigo not in estado.lista:
+                    estado.lista.append(codigo)
+                self._html(pagina(v40_html(estado.lista, False, mensaje), RUTA_V40))
+                return
+            if objetivo == "btnFacturar":
+                estado.facturar_clics += 1
+                self._html(pagina(v40_html(estado.lista, not estado.sin_ventana), RUTA_V40))
+                return
+            if objetivo in ("btnFacturarFinProceso", "btnEjecutabotonEnvio"):
+                estado.envios += 1
+                estado.lista.clear()
+                self._html(pagina(
+                    f"<h3>La factura se generó correctamente</h3><p>Folio fiscal: {UUID}</p>" + v40_html([], False),
+                    RUTA_V40,
+                ))
+                return
+            if objetivo:
+                self._html(pagina(f"<p>Error: botón inesperado {objetivo}</p>" + v40_html(estado.lista, False), RUTA_V40))
                 return
             if "btnIniciar" in datos:
                 codigo = datos.get("ctl00$cphMain$txtCodigoBarras", "").strip()

@@ -10,9 +10,14 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PWTimeout
 from playwright.async_api import async_playwright
 
-# Texto visible + valores de los campos visibles (RFC y totales suelen venir en campos)
+# Texto visible + valores de los campos visibles (RFC y totales suelen venir en campos).
+# Sin las opciones de las listas desplegables: innerText las incluye todas, y en GAL una dice
+# «06 Factura generada por los traslados previos» (se confundiría con un mensaje de éxito).
+# De cada lista visible solo cuenta la opción elegida.
 JS_TEXTO = """() => {
-  const partes = [document.body ? document.body.innerText : ""];
+  const opciones = new Set([...document.querySelectorAll("select option")].map((o) => (o.text || "").trim()));
+  const cuerpo = (document.body ? document.body.innerText : "").split("\\n").filter((l) => !opciones.has(l.trim()));
+  const partes = [cuerpo.join("\\n")];
   for (const el of document.querySelectorAll("input, textarea, select")) {
     if (el.offsetParent === null) continue;
     if (el.tagName === "SELECT") {
