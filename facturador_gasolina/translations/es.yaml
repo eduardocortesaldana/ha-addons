@@ -19,4 +19,4 @@ configuration:
     description: Si algo no termina en factura, manda las capturas del portal al chat. Siempre se guardan en la carpeta del add-on.
   cuentas:
     name: Cuentas por cadena
-    description: "Una por cadena: cadena (gal), usuario y contraseña del portal, tu RFC y la estación (SIIC) que se usa cuando escribes el código a mano."
+    description: "Una por cadena: cadena (gal), usuario del portal (en GAL, tu RFC), contraseña solo si el portal la pide (GAL entra solo con el RFC), tu RFC y la estación (SIIC) que se usa cuando escribes el código a mano."

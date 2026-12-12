@@ -46,6 +46,11 @@ def _exacto(*opciones: str) -> re.Pattern:
 
 
 BOTON_INICIAR_SESION = _exacto(r"iniciar\s+sesi[oó]n", "entrar", "ingresar", "acceder")
+# GAL (Brentec) entra solo con el RFC, en la barra de arriba: «ESCRIBE TU RFC» + «ACEPTAR» + «Recordarme».
+# Visto en la captura del 12 dic 2026: input#txt1USer.txt1USer e input[type=submit][name=btnIniciaSesion2].
+# Las cajas de contraseña del HTML están dentro de ventanas ocultas (registro e inicio con usuario).
+CAMPO_RFC_SESION = "input#txt1USer, input.txt1USer, input[placeholder*='escribe tu rfc' i]"
+BOTON_RFC_SESION = "input[name=btnIniciaSesion2], input[type=submit][id^=btnIniciaSesion]"
 BOTON_ENVIAR = _exacto("enviar", r"enviar\s+factura")
 BOTON_CONFIRMAR = _exacto("aceptar", "s[ií]", "confirmar", "ok")
 # Para pasar del código del ticket a la pantalla con «Enviar», en orden de preferencia
@@ -244,19 +249,21 @@ class GAL:
     async def _tiene_codigo(self, pagina: Page, ticket: Ticket) -> bool:
         return await input_con_valor(pagina, ticket.codigo) or ticket.codigo in await texto_pagina(pagina)
 
+    async def _sesion_con_rfc(self, pagina: Page) -> tuple[Locator, Locator] | None:
+        """La barra de arriba para entrar solo con el RFC, si está a la vista."""
+        campo = await primero_visible(pagina.locator(CAMPO_RFC_SESION))
+        if campo is None:
+            return None
+        aceptar = await primero_visible(pagina.locator(BOTON_RFC_SESION))
+        return (campo, aceptar) if aceptar is not None else None
+
     async def _pide_sesion(self, pagina: Page) -> bool:
+        if await self._sesion_con_rfc(pagina) is not None:
+            return True
         clave = await primero_visible(pagina.locator("input[type=password]"))
         return clave is not None and await boton(pagina, BOTON_INICIAR_SESION) is not None
 
-    async def _iniciar_sesion(self, pagina: Page, cuenta: Cuenta) -> None:
-        clave = await primero_visible(pagina.locator("input[type=password]"))
-        usuario = await campo_texto_antes_de(pagina, clave)
-        if usuario is None:
-            usuario = await primero_visible(*(pagina.locator(s) for s in CAMPOS_USUARIO))
-        if clave is None or usuario is None:
-            raise FalloPortal("No encontré los campos de usuario y contraseña.")
-        await usuario.fill(cuenta.usuario)
-        await clave.fill(cuenta.contrasena)
+    async def _marcar_recordarme(self, pagina: Page) -> None:
         recordar = await primero_visible(
             pagina.get_by_label(re.compile("recordar", re.I)),
             pagina.locator("input[type=checkbox][id*='recordar' i], input[type=checkbox][name*='recordar' i]"),
@@ -266,6 +273,27 @@ class GAL:
                 await recordar.check()
             except Exception:  # noqa: BLE001
                 log.debug("No pude marcar «Recordarme»")
+
+    async def _iniciar_sesion(self, pagina: Page, cuenta: Cuenta) -> None:
+        solo_rfc = await self._sesion_con_rfc(pagina)
+        if solo_rfc is not None:
+            campo, aceptar = solo_rfc
+            await campo.fill(cuenta.usuario)
+            await self._marcar_recordarme(pagina)
+            await aceptar.click()
+            await esperar(pagina)
+            return
+        clave = await primero_visible(pagina.locator("input[type=password]"))
+        usuario = await campo_texto_antes_de(pagina, clave)
+        if usuario is None:
+            usuario = await primero_visible(*(pagina.locator(s) for s in CAMPOS_USUARIO))
+        if clave is None or usuario is None:
+            raise FalloPortal("No encontré los campos de usuario y contraseña.")
+        if not cuenta.contrasena:
+            raise FalloPortal("El portal pide contraseña y la cuenta no tiene una en la configuración.")
+        await usuario.fill(cuenta.usuario)
+        await clave.fill(cuenta.contrasena)
+        await self._marcar_recordarme(pagina)
         entrar = await boton(pagina, BOTON_INICIAR_SESION)
         await entrar.click()
         await esperar(pagina)

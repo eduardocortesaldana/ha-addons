@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.1.2
+
+- GAL: inicia sesión solo con el RFC, como el portal real (barra de arriba «ESCRIBE TU RFC» → «ACEPTAR», con «Recordarme»). Antes buscaba una caja de contraseña visible, no la encontraba y se atoraba en la primera pantalla («No llegué a la pantalla con el botón Enviar»).
+- La contraseña de la cuenta es opcional.
+
 ## 0.1.1
 
 - «Chats permitidos» se guarda como lista de textos (números): el formulario de Home Assistant mandaba una lista de enteros como un número suelto y no dejaba guardar («Invalid list for option 'telegram_chat_ids'»). Ahora cada chat es un renglón aparte en el formulario.

@@ -24,7 +24,8 @@ class Cuenta:
     siic_predeterminado: str | None = None
 
     def faltantes(self) -> list[str]:
-        return [nombre for nombre in ("usuario", "contrasena", "rfc") if not getattr(self, nombre)]
+        # La contraseña es opcional: GAL entra solo con el RFC
+        return [nombre for nombre in ("usuario", "rfc") if not getattr(self, nombre)]
 
 
 @dataclass

@@ -42,6 +42,22 @@ LOGIN = """
 </div>"""
 
 
+# Como el portal real (captura del 12 dic 2026): se entra solo con el RFC en la barra de arriba;
+# las cajas de usuario y contraseña existen, pero dentro de ventanas ocultas.
+LOGIN_RFC = """
+<div class="navbar">
+  <input name="txtAccion" type="text" id="txtAccion" class="txtAccion" style="display:none">
+  <input name="txt1USer" type="text" id="txt1USer" class="form-control searchbar txt1USer" placeholder="ESCRIBE TU RFC">
+  <input type="submit" name="btnIniciaSesion2" value="ACEPTAR" id="btnIniciaSesion2">
+  <input id="chRecordar" type="checkbox" name="chRecordar"><span>Recordarme</span>
+</div>
+<p>Facturación en Linea</p><p>CFDI 4.0</p><p>GRUPO GAL</p>
+<div class="modal" style="display:none">
+  <input name="txtUsername" type="text" id="txtUsername" placeholder="Usuario">
+  <input name="txtpassword_user" type="password" id="txtpassword_user" placeholder="Contraseña">
+  <input type="submit" name="LoginButton" value="Iniciar Sesion" id="LoginButton">
+</div>"""
+
 def ticket_html(codigo: str) -> str:
     return f"""
 <div id="pnlTicket">
@@ -82,6 +98,7 @@ class Estado:
     confirmar: bool = False          # «Enviar» pide confirm() de JavaScript
     exito_en_alerta: bool = False    # el éxito llega como alert() en vez de texto
     ignora_codebar: bool = False     # el link no precarga el código: hay que escribirlo
+    solo_rfc: bool = False           # se entra solo con el RFC, como el portal real
     logins: int = 0
     envios: int = 0
     codigos_iniciados: list[str] = field(default_factory=list)
@@ -122,7 +139,7 @@ def arrancar(estado: Estado) -> tuple[ThreadingHTTPServer, str]:
             consulta = {k.upper(): v[0] for k, v in parse_qs(partes.query).items()}
             if not self._sesion():
                 accion = RUTA + (f"?{partes.query}" if partes.query else "")
-                self._html(pagina(LOGIN, accion))
+                self._html(pagina(LOGIN_RFC if estado.solo_rfc else LOGIN, accion))
                 return
             precargado = "" if estado.ignora_codebar else consulta.get("CODEBAR", "")
             self._html(pagina(ticket_html(precargado)))
@@ -130,6 +147,13 @@ def arrancar(estado: Estado) -> tuple[ThreadingHTTPServer, str]:
         def do_POST(self):  # noqa: N802
             largo = int(self.headers.get("Content-Length", 0))
             datos = {k: v[0] for k, v in parse_qs(self.rfile.read(largo).decode()).items()}
+            if "btnIniciaSesion2" in datos:
+                if datos.get("txt1USer", "").strip().upper() == RFC:
+                    estado.logins += 1
+                    self._redirigir(RUTA, cookie="sesion=ok; Path=/")
+                    return
+                self._html(pagina("<script>alert('El RFC no está registrado');</script>" + LOGIN_RFC))
+                return
             if "btnLogin" in datos:
                 if (datos.get("ctl00$cphMain$txtUsuario") == USUARIO
                         and datos.get("ctl00$cphMain$txtPassword") == CONTRASENA):

@@ -107,3 +107,21 @@ def test_servicio_no_factura_dos_veces(portal, tmp_path, monkeypatch):
     assert estado.envios == 1
     fila = servicio.registro.buscar("gal", ps.CODIGO_OK)
     assert fila["estado"] == "facturado" and fila["uuid"] == ps.UUID and fila["total"] == 915.6
+
+
+def test_entra_solo_con_rfc_como_el_portal_real(portal, tmp_path):
+    estado, url = portal
+    estado.solo_rfc = True
+    r = correr(url, tmp_path, Ticket(codigo=ps.CODIGO_OK, total=915.6), modo_prueba=True, contrasena="")
+    assert r.estado == "prueba_ok", r.mensaje
+    assert estado.logins == 1 and estado.envios == 0
+    assert estado.codigos_iniciados == [ps.CODIGO_OK]
+
+
+def test_rfc_no_registrado(portal, tmp_path):
+    estado, url = portal
+    estado.solo_rfc = True
+    ctx = Contexto(capturas=Capturas(tmp_path / "capturas", "t"), dir_datos=tmp_path, modo_prueba=True)
+    otra = Cuenta(cadena="gal", usuario="BBB010101BBB", contrasena="", rfc="BBB010101BBB")
+    r = asyncio.run(GAL(portal=url).facturar(Ticket(codigo=ps.CODIGO_OK), otra, ctx))
+    assert r.estado == "error" and "RFC no está registrado" in r.mensaje, r.mensaje

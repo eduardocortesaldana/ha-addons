@@ -9,8 +9,9 @@ add-on entra al portal de la gasolinera, revisa los datos y da «Enviar». Por a
 1. **Un bot nuevo de Telegram.** Habla con @BotFather → `/newbot` y copia el token. Tiene que ser
    un bot nuevo: si usas el mismo token que la integración de Telegram de Home Assistant, los dos
    se pelean por los mensajes.
-2. **Tu acceso al portal de la gasolinera.** El usuario (en GAL es tu RFC) y la contraseña con los
-   que entras. Tus datos fiscales y tu correo ya deben estar registrados en el portal.
+2. **Tu acceso al portal de la gasolinera.** En GAL se entra solo con tu RFC, sin contraseña (la
+   barra de arriba: «ESCRIBE TU RFC» y «ACEPTAR»). Tus datos fiscales y tu correo ya deben estar
+   registrados en el portal.
 3. **API key de Anthropic (opcional, recomendada).** Con un ticket arrugado, el QR no siempre se
    deja leer. Con la API key, el add-on lee el código y el total impresos con Claude (Haiku cuesta
    centavos al mes) y además revisa el total antes de enviar.
@@ -36,7 +37,7 @@ enviar_capturas: true
 cuentas:
   - cadena: gal
     usuario: TU_RFC
-    contrasena: "tu contraseña del portal"
+    contrasena: ""               # GAL entra solo con el RFC; solo para portales que la pidan
     rfc: TU_RFC
     siic_predeterminado: ""      # opcional: estación (SIIC) para cuando escribes el código a mano
 ```
