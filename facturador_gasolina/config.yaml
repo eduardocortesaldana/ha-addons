@@ -1,5 +1,5 @@
 name: Facturador de gasolina
-version: "0.1.0"
+version: "0.1.1"
 slug: facturador_gasolina
 description: Factura tickets de gasolina a partir de una foto que le mandas a un bot de Telegram
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/facturador_gasolina
@@ -30,7 +30,7 @@ options:
 schema:
   telegram_token: password
   telegram_chat_ids:
-    - int
+    - match(^-?[0-9]+$)
   anthropic_api_key: password?
   modelo_vision: str
   modo_prueba: bool
