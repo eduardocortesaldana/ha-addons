@@ -1,0 +1,51 @@
+name: Impresión
+version: "0.1.0"
+slug: impresion
+description: Imprime en la impresora de la casa lo que mandas por Telegram o dejas en la carpeta «Imprimir» de Nextcloud, desde donde estés
+url: https://github.com/eduardocortesaldana/ha-addons/tree/main/impresion
+arch:
+  - amd64
+startup: services
+boot: auto
+homeassistant_api: true
+hassio_api: true
+hassio_role: default
+map:
+  - type: media
+    read_only: false
+options:
+  modo: simular
+  impresora: ipp://192.168.0.68/ipp/print
+  telegram_chats: ""
+  telegram_usuarios: ""
+  nc_url: ""
+  nc_usuario: ""
+  nc_clave: ""
+  nc_huella_sha256: ""
+  nc_carpeta: Imprimir
+  papel: carta
+  color: color
+  doble_cara: false
+  max_paginas: 20
+  max_mb: 20
+  espera_max_min: 30
+  revisar_cada_seg: 20
+  zona_horaria: America/Mexico_City
+schema:
+  modo: list(normal|simular|probar)
+  impresora: str
+  telegram_chats: str?
+  telegram_usuarios: str?
+  nc_url: str?
+  nc_usuario: str?
+  nc_clave: password?
+  nc_huella_sha256: str?
+  nc_carpeta: str?
+  papel: list(carta|oficio|a4)
+  color: list(color|bn)
+  doble_cara: bool
+  max_paginas: int(1,500)
+  max_mb: int(1,20)
+  espera_max_min: int(5,240)
+  revisar_cada_seg: int(10,600)
+  zona_horaria: str

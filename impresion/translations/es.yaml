@@ -1,0 +1,52 @@
+configuration:
+  modo:
+    name: Modo
+    description: "simular: contesta qué imprimiría, sin imprimir ni mover archivos. normal: imprime. probar: revisa impresora, Nextcloud y Telegram sin imprimir, y vuelve sola a simular."
+  impresora:
+    name: Impresora
+    description: Su dirección IPP. La Brother de la casa es ipp://192.168.0.68/ipp/print.
+  telegram_chats:
+    name: Chats de Telegram
+    description: "Dónde se reciben archivos para imprimir: el número del chat, o chat/tema para un tema de un grupo. También sirve pegar la liga del tema (https://t.me/c/…/…). Separados por coma. El primero recibe los avisos de Nextcloud."
+  telegram_usuarios:
+    name: Usuarios de Telegram
+    description: IDs de quienes pueden imprimir y apretar los botones, separados por coma. Vacío = nadie.
+  nc_url:
+    name: Nextcloud
+    description: La dirección de tu Nextcloud (por ejemplo https://nube.ejemplo.com). Vacío = sin Nextcloud.
+  nc_usuario:
+    name: Usuario de Nextcloud
+    description: El usuario solo para este add-on (impresion).
+  nc_clave:
+    name: Contraseña de aplicación de Nextcloud
+    description: Una contraseña de aplicación de ese usuario, no su contraseña normal.
+  nc_huella_sha256:
+    name: Huella del certificado
+    description: Solo con un certificado propio (autofirmado). Con Let's Encrypt, vacía.
+  nc_carpeta:
+    name: Carpeta para imprimir
+    description: La carpeta compartida con el usuario del add-on, como la ve él. El add-on nunca la crea.
+  papel:
+    name: Papel de siempre
+    description: El que está en la bandeja. Se cambia por archivo con «papel oficio».
+  color:
+    name: Color de siempre
+    description: color o bn (blanco y negro). Se cambia por archivo con «bn» o «color».
+  doble_cara:
+    name: Doble cara siempre
+    description: Si está apagado, se pide por archivo con «doble cara».
+  max_paginas:
+    name: Preguntar arriba de
+    description: Si un archivo da más páginas que esto (contando copias), pregunta antes de imprimir.
+  max_mb:
+    name: Tamaño máximo (MB)
+    description: Telegram no deja a los bots bajar archivos de más de 20 MB.
+  espera_max_min:
+    name: Espera máxima (min)
+    description: Si la impresora no saca un trabajo en este tiempo (apagada, sin papel), lo cancela y avisa.
+  revisar_cada_seg:
+    name: Revisar Nextcloud cada (s)
+    description: Cada cuántos segundos ve si hay algo nuevo en la carpeta.
+  zona_horaria:
+    name: Zona horaria
+    description: Para la fecha que se le pone al nombre en «Impresos».
