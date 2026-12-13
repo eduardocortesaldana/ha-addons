@@ -249,7 +249,7 @@ def test_ha_manda_botones_en_renglones(monkeypatch):
         ok, status_code, text = True, 200, ""
 
         def json(self):
-            return {"service_response": [{"chat_id": 1, "message_id": 55}]}
+            return {"changed_states": [], "service_response": {"chats": [{"chat_id": 1, "message_id": 55}]}}
 
     def post(url, timeout, json, headers):
         enviados.append((url, json))
