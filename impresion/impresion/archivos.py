@@ -141,20 +141,67 @@ def imagen_a_pdf(ruta, destino, gris=False):
     return destino
 
 
-def pdf_a_gris(ruta, destino, paginas="", correr=subprocess.run):
-    """Copia del PDF en escala de grises (y solo con esas páginas, si se dan), con Ghostscript. Se hace aquí y
-    no en CUPS para que la impresora reciba gris de verdad, sin depender de cómo interprete el «blanco y negro»."""
-    args = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite", "-sColorConversionStrategy=Gray",
-            "-dProcessColorModel=/DeviceGray", "-dPassThroughJPEGImages=false", "-dPassThroughJPXImages=false",
-            "-dAutoRotatePages=/None", f"-sOutputFile={destino}"]
+def pdf_con_ghostscript(ruta, destino, paginas="", gris=False, aplanar=False, correr=subprocess.run):
+    """Copia del PDF hecha con Ghostscript: solo con esas páginas (si se dan), en escala de grises (si se pide) y,
+    con `aplanar`, recortada a lo que se ve de cada página y con sus anotaciones (campos llenados, sellos, firmas)
+    dibujadas en la página misma, sin contraseña de dueño: así se puede acomodar sin perder nada."""
+    args = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite"]
+    if gris:
+        args += ["-sColorConversionStrategy=Gray", "-dProcessColorModel=/DeviceGray", "-dPassThroughJPEGImages=false",
+                 "-dPassThroughJPXImages=false"]
+    if aplanar:
+        args += ["-dUseCropBox", "-dPreserveAnnots=false"]
+    args += ["-dAutoRotatePages=/None", f"-sOutputFile={destino}"]
     if paginas:
         args.append(f"-sPageList={paginas}")
+    que = "pasarse a blanco y negro" if gris else "prepararse para imprimir"
     try:
         r = correr(args + ["-f", ruta], capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired as e:
-        raise Rechazo("tardó demasiado en pasarse a blanco y negro") from e
+        raise Rechazo(f"tardó demasiado en {que}") from e
     if r.returncode != 0 or not os.path.exists(destino) or os.path.getsize(destino) == 0:
-        raise Rechazo("no pude pasarlo a blanco y negro")
+        raise Rechazo("no pude pasarlo a blanco y negro" if gris else "no pude prepararlo para imprimir")
+    return destino
+
+
+def pdf_a_gris(ruta, destino, paginas="", correr=subprocess.run):
+    """Copia del PDF en escala de grises (y solo con esas páginas, si se dan), con Ghostscript. Se hace aquí y
+    no en CUPS para que la impresora reciba gris de verdad, sin depender de cómo interprete el «blanco y negro»."""
+    return pdf_con_ghostscript(ruta, destino, paginas, gris=True, correr=correr)
+
+
+def orientar(ruta, destino, orientacion, medidas):
+    """Pone cada página del PDF, completa y centrada, en una hoja vertical de `medidas` (ancho, alto en puntos):
+    «vertical», tal como se ve; «horizontal», girada un cuarto de vuelta a la izquierda (lo de arriba queda en la
+    orilla izquierda de la hoja, como imprime cualquier impresora en horizontal). Las páginas salen ya del tamaño
+    de la hoja y paradas, así CUPS ya no las gira."""
+    from pypdf import PdfReader, PdfWriter, Transformation   # pypdf: solo hace falta aquí
+    ancho, alto = (float(x) for x in medidas)
+    try:
+        fuente, escritor = PdfWriter(clone_from=PdfReader(ruta)), PdfWriter()
+        for pagina in fuente.pages:
+            pagina.transfer_rotation_to_content()       # lo que diga /Rotate, ya dentro del dibujo
+            caja = pagina.cropbox
+            x0, y0, w, h = float(caja.left), float(caja.bottom), float(caja.width), float(caja.height)
+            if w <= 0 or h <= 0:
+                raise Rechazo("una página del PDF no tiene tamaño")
+            hoja = escritor.add_blank_page(ancho, alto)
+            if orientacion == "horizontal":
+                # se acomoda en la hoja acostada (alto × ancho) y luego se gira +90° para que quepa parada
+                s = min(alto / w, ancho / h)
+                t = (Transformation().translate(-x0, -y0).scale(s, s)
+                     .translate((alto - w * s) / 2, (ancho - h * s) / 2).rotate(90).translate(ancho, 0))
+            else:
+                s = min(ancho / w, alto / h)
+                t = (Transformation().translate(-x0, -y0).scale(s, s)
+                     .translate((ancho - w * s) / 2, (alto - h * s) / 2))
+            hoja.merge_transformed_page(pagina, t)
+        with open(destino, "wb") as f:
+            escritor.write(f)
+    except Rechazo:
+        raise
+    except Exception as e:      # un PDF raro puede fallar de muchas formas dentro de pypdf: para la persona es lo mismo
+        raise Rechazo("no pude acomodar las páginas en la hoja") from e
     return destino
 
 

@@ -7,7 +7,8 @@ el puerto indicado y este programa corriendo como un usuario del grupo lpadmin (
     python3 ensayo_cups.py PUERTO CARPETA_TRABAJO CARPETA_SALIDA_DE_LA_BROTHER ARCHIVO_CONTROL
 
 Manda PDF, JPG y PNG por el camino de Telegram (con Home Assistant falso), sigue cada trabajo hasta que la
-impresora lo «imprime» y revisa lo que le llegó: formato, atributos IPP y número de páginas."""
+impresora lo «imprime» y revisa lo que le llegó: formato, atributos IPP, número de páginas y hacia dónde quedó
+cada página."""
 import json
 import os
 import subprocess
@@ -23,7 +24,7 @@ from conftest import GRUPO, HaFalso, archivo_tg, boton, configuracion  # noqa: E
 from impresion.cups import Cups  # noqa: E402
 from impresion.estado import Estado  # noqa: E402
 from impresion.servicio import Servicio  # noqa: E402
-from muestras import pdf, png  # noqa: E402
+from muestras import forma, jpg_marcado, parada, pdf, pdf_marcado, png  # noqa: E402
 
 PUERTO, CARPETA, SALIDA, CONTROL = int(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
 fallas = []
@@ -66,6 +67,22 @@ def raster(datos):
             pix = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
             diferencia = max(diferencia, max(max(abs(r - g), abs(g - b)) for r, g, b in pix))
         return paginas, diferencia
+
+
+def forma_urf(datos):
+    """Hacia dónde quedó la primera página del URF (ver muestras.forma), sin la imagen."""
+    with tempfile.TemporaryDirectory() as tmp:
+        entrada, salida = Path(tmp) / "doc.urf", Path(tmp) / "doc.pdf"
+        entrada.write_bytes(datos)
+        env = {**os.environ, "CONTENT_TYPE": "image/urf", "FINAL_CONTENT_TYPE": "application/pdf"}
+        with open(salida, "wb") as f:
+            r = subprocess.run(["/usr/lib/cups/filter/pwgtopdf", "1", "ensayo", "t", "1", "", str(entrada)], stdout=f,
+                               stderr=subprocess.PIPE, env=env, timeout=120)
+        if r.returncode != 0:
+            return None
+        f = forma(salida)
+        f.pop("imagen")
+        return f
 
 
 def esperar(srv, segundos=90):
@@ -192,7 +209,58 @@ t = nuevo_trabajo(antes)
 revisar(termino and m.ha.ultimo()[1]["texto"].startswith("✅ Impreso «Protegido» — 2 págs"),
         "aviso final: " + m.ha.ultimo()[1]["texto"])
 
-print("6) Sin papel: avisa, y cuando se pone papel sale")
+print("6) Orientación automática: un PDF acostado (lo gira CUPS para llenar la hoja)")
+antes, termino = mandar(pdf_marcado(792, 612), nombre="Acostado.pdf")
+t = nuevo_trabajo(antes)
+f = forma_urf(t["documento"]) if t else None
+print("     forma:", f)
+revisar(termino and f and parada(f) == "parado", "lo acostado quedó girado, llenando la hoja")
+
+print("7) «vertical»: el mismo PDF acostado, sin girar")
+antes, termino = mandar(pdf_marcado(792, 612), nombre="Plano.pdf", texto="vertical")
+t = nuevo_trabajo(antes)
+f = forma_urf(t["documento"]) if t else None
+print("     forma:", f)
+revisar(termino and m.ha.ultimo()[1]["texto"].startswith("✅ Impreso «Plano» — 1 pág · color · una cara · vertical"),
+        "aviso final: " + m.ha.ultimo()[1]["texto"])
+revisar(f and (parada(f), f["marca"]) == ("acostado", "arriba-izq"), "acostado y derecho en la hoja parada")
+
+print("8) «horizontal doble cara»: un PDF parado de 2 páginas, girado a la izquierda y con vuelta por el lado corto")
+antes, termino = mandar(pdf_marcado(612, 792, paginas=2), nombre="Tabla.pdf", texto="horizontal doble cara")
+t = nuevo_trabajo(antes)
+info = urf(t["documento"]) if t else None
+f = forma_urf(t["documento"]) if t else None
+print("     URF:", info, "| forma:", f, "| sides:", t and t["trabajo"].get("sides"))
+revisar(termino, "terminó: " + m.ha.ultimo()[1]["texto"])
+revisar(info and info["caras"] == "corta", "a doble cara por el lado corto")
+revisar(t and t["trabajo"].get("sides") == ["two-sided-short-edge"], "sides=two-sided-short-edge en el trabajo IPP")
+revisar(f and (parada(f), f["marca"]) == ("acostado", "abajo-izq"), "girado a la izquierda: lo de arriba a la orilla "
+                                                                     "izquierda")
+
+print("9) Foto acostada «vertical bn»: sin girar y en gris")
+antes, termino = mandar(jpg_marcado(1200, 900), mime="image/jpeg", texto="vertical bn")
+t = nuevo_trabajo(antes)
+f = forma_urf(t["documento"]) if t else None
+paginas, diferencia = raster(t["documento"]) if t else (None, None)
+print("     forma:", f)
+revisar(termino and f and (parada(f), f["marca"]) == ("acostado", "arriba-izq"), "acostada y derecha en la hoja")
+revisar(diferencia is not None and diferencia <= 3, f"en gris (diferencia entre canales {diferencia})")
+
+print("10) Foto parada «horizontal»: girada a la izquierda")
+antes, termino = mandar(jpg_marcado(900, 1200), mime="image/jpeg", texto="horizontal")
+t = nuevo_trabajo(antes)
+f = forma_urf(t["documento"]) if t else None
+print("     forma:", f)
+revisar(termino and f and (parada(f), f["marca"]) == ("acostado", "abajo-izq"), "girada a la izquierda")
+
+print("11) Foto acostada en automática (la gira CUPS)")
+antes, termino = mandar(jpg_marcado(1200, 900), mime="image/jpeg")
+t = nuevo_trabajo(antes)
+f = forma_urf(t["documento"]) if t else None
+print("     forma:", f)
+revisar(termino and f and parada(f) == "parado", "girada para llenar la hoja")
+
+print("12) Sin papel: avisa, y cuando se pone papel sale")
 CONTROL.write_text(json.dumps({"razones": ["media-empty-error"], "detener": True}))
 antes = trabajos_brother()
 srv_reloj = [time.time()]
@@ -211,7 +279,7 @@ srv.reloj = time.time
 revisar(esperar(srv), "después de poner papel, terminó")
 revisar(m.ha.ultimo()[1]["texto"].startswith("✅ Impreso «Urgente»"), "aviso final: " + m.ha.ultimo()[1]["texto"])
 
-print("7) Cancelar desde Telegram")
+print("13) Cancelar desde Telegram")
 CONTROL.write_text(json.dumps({"detener": True}))
 numero = imprimir_tg(archivo_tg(m, pdf(2), nombre="Cancelar.pdf"))
 time.sleep(1.5)
@@ -221,7 +289,7 @@ revisar(m.ha.mensajes[(GRUPO, numero)]["texto"] == "🚫 Cancelado «Cancelar».
         "aviso: " + m.ha.mensajes[(GRUPO, numero)]["texto"])
 CONTROL.write_text(json.dumps({"segundos": 1}))
 
-print("8) Impresora apagada (la Brother simulada no contesta): se cancela al pasar la espera")
+print("14) Impresora apagada (la Brother simulada no contesta): se cancela al pasar la espera")
 os.kill(int((CONTROL.parent / "brother.pid").read_text().split()[0]), 15)
 time.sleep(1)
 reloj = [time.time()]

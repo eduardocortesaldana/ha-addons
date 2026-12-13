@@ -15,8 +15,8 @@ from .cups import ErrorCups, motivo_final, problemas
 from .ha import ErrorHa
 from .ipp import ErrorIpp
 from .nextcloud import AccesoNegado, FaltaCarpeta, YaExiste
-from .opciones import (MAX_COPIAS, PAPELES, ErrorOpciones, Opciones, hojas, interpretar, paginas_elegidas,
-                       rango_escrito, resumen)
+from .opciones import (MAX_COPIAS, MEDIDAS, PAPELES, ErrorOpciones, Opciones, con_orientacion, hojas, interpretar,
+                       paginas_elegidas, rango_escrito, resumen)
 
 log = logging.getLogger("impresion")
 
@@ -31,6 +31,10 @@ MAX_FALLAS_CUPS = 100         # preguntas seguidas sin respuesta de CUPS (unos 5
 NO_TIPO = ("solo imprimo PDF, JPG y PNG (un Word o un Excel, guárdalo como PDF; una foto de iPhone, "
            "mándala como foto)")
 CAMPOS_ORIGEN = ("origen", "chat", "tema", "msg")
+ETIQUETA_ORIENTACION = {"auto": "🔄 Orientación: automática", "vertical": "↕️ Orientación: vertical",
+                        "horizontal": "↔️ Orientación: horizontal"}
+ORIENTACION_DICHA = {"auto": "automática", "vertical": "vertical", "horizontal": "horizontal"}
+SIGUIENTE_ORIENTACION = {"auto": "vertical", "vertical": "horizontal", "horizontal": "auto"}
 
 
 @dataclass
@@ -192,22 +196,39 @@ class Servicio:
 
     def _convertir(self, prep):
         """(archivo, opciones de lp) listos para CUPS. Las fotos pasan a una hoja PDF; en blanco y negro, el PDF se
-        pasa a gris aquí (con solo las páginas pedidas), para que a la impresora le llegue gris de verdad."""
+        pasa a gris aquí (con solo las páginas pedidas), para que a la impresora le llegue gris de verdad. Con
+        orientación vertical u horizontal, cada página se acomoda aquí en la hoja (CUPS ya no la gira)."""
         o = prep.opciones
         opciones = o.para_cups(prep.es_imagen)
-        if not prep.es_imagen and o.color != "bn":
+        orientar = o.orientacion != "auto"
+        if not prep.es_imagen and o.color != "bn" and not orientar:
             return prep.ruta, opciones
-        destino = os.path.join(self.carpeta, f"cv_{secrets.token_hex(6)}.pdf")
+        kw = {"correr": self.correr} if self.correr else {}
+        hecho = []                                      # los intermedios, para borrarlos si algo falla
         try:
+            destino = self._temporal(hecho)
             if prep.es_imagen:
                 archivos.imagen_a_pdf(prep.ruta, destino, gris=o.color == "bn")
-            else:
-                archivos.pdf_a_gris(prep.ruta, destino, o.paginas, **({"correr": self.correr} if self.correr else {}))
+            elif orientar:
+                archivos.pdf_con_ghostscript(prep.ruta, destino, o.paginas, gris=o.color == "bn", aplanar=True, **kw)
                 opciones.pop("page-ranges", None)       # ya solo trae esas páginas
+            else:
+                archivos.pdf_a_gris(prep.ruta, destino, o.paginas, **kw)
+                opciones.pop("page-ranges", None)
+            if orientar:
+                origen, destino = destino, self._temporal(hecho)
+                archivos.orientar(origen, destino, o.orientacion, MEDIDAS[o.papel])
+                archivos.borrar(origen)
         except Rechazo:
-            archivos.borrar(destino)
+            for ruta in hecho:
+                archivos.borrar(ruta)
             raise
         return destino, opciones
+
+    def _temporal(self, hecho):
+        ruta = os.path.join(self.carpeta, f"cv_{secrets.token_hex(6)}.pdf")
+        hecho.append(ruta)
+        return ruta
 
     # ------------------------------------------------------------------ la tarjeta
     def _op_de(self, p):
@@ -258,6 +279,7 @@ class Servicio:
                           boton("➕", "mas")])
         renglones.append([boton("Carta", "carta", o.papel == "carta"), boton("Oficio", "oficio", o.papel == "oficio"),
                           boton("A4", "a4", o.papel == "a4")])
+        renglones.append([boton(ETIQUETA_ORIENTACION[o.orientacion], "orientacion")])
         extra = []
         if not es_imagen and int(p.get("paginas_doc") or 1) > 1:
             extra.append(boton(f"🔢 Páginas: {o.paginas.replace(',', ', ') or 'todas'}", "paginas"))
@@ -284,6 +306,8 @@ class Servicio:
         try:
             self.ha.editar(p["chat"], numero, self._texto_tarjeta(p), self._botones_tarjeta(token, p))
         except ErrorHa as e:
+            if "not modified" in str(e).lower():    # Telegram no acepta dibujarla igual que ya está
+                return
             log.warning("No pude cambiar la tarjeta: %s", e)
 
     def _boton_tarjeta(self, arg, cb):
@@ -307,8 +331,19 @@ class Servicio:
             self._redibujar(token, p)
             self._contestar_boton(cb, "Escríbeme las páginas, por ejemplo 1-3,5")
             return
+        if accion == "orientacion":
+            nuevo = con_orientacion(o, SIGUIENTE_ORIENTACION[o.orientacion])
+            p["op"] = nuevo.a_dict()
+            self.estado.guardar()
+            self._redibujar(token, p)
+            aviso = f"Orientación {ORIENTACION_DICHA[nuevo.orientacion]}"
+            if nuevo.caras != o.caras and nuevo.caras == "corta":
+                aviso += "; a doble cara, vuelta por el lado corto"
+            self._contestar_boton(cb, aviso)
+            return
+        doble = "corta" if o.orientacion == "horizontal" else "larga"
         cambios = {"color": {"color": "color"}, "bn": {"color": "bn"}, "una": {"caras": "una"},
-                   "doble": {"caras": "larga" if o.caras == "una" else o.caras},
+                   "doble": {"caras": doble if o.caras == "una" else o.caras},
                    "menos": {"copias": max(1, o.copias - 1)}, "mas": {"copias": min(MAX_COPIAS, o.copias + 1)},
                    "carta": {"papel": "carta"}, "oficio": {"papel": "oficio"}, "a4": {"papel": "a4"},
                    "calidad": {"calidad_alta": not o.calidad_alta}, "copias": {}}
@@ -316,7 +351,8 @@ class Servicio:
             self._contestar_boton(cb, "No conozco ese botón.")
             return
         nuevo = replace(o, **cambios[accion])
-        avisos = {"color": "A color", "bn": "Blanco y negro", "una": "Una cara", "doble": "Doble cara",
+        avisos = {"color": "A color", "bn": "Blanco y negro", "una": "Una cara",
+                  "doble": "Doble cara (vuelta por el lado corto)" if nuevo.caras == "corta" else "Doble cara",
                   "carta": "Papel carta", "oficio": "Papel oficio: ponlo en la bandeja",
                   "a4": "Papel A4: ponlo en la bandeja",
                   "calidad": "Calidad alta" if nuevo.calidad_alta else "Calidad normal"}

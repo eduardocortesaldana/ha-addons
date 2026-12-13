@@ -17,6 +17,7 @@ Va a salir: 3 págs · color · una cara · papel carta
 [📄 Una cara ✓]  [📑 Doble cara]
 [➖]  [1 copia]  [➕]
 [Carta ✓]  [Oficio]  [A4]
+[🔄 Orientación: automática]
 [🔢 Páginas: todas]  [✨ Calidad alta]
 [🖨️ Imprimir]  [✖️ Cancelar]
 ```
@@ -24,13 +25,18 @@ Va a salir: 3 págs · color · una cara · papel carta
 - Cada botón cambia la tarjeta al momento. **Nada se imprime hasta que aprietas «Imprimir».**
 - **Páginas:** aprieta el botón y escríbele las que quieres, por ejemplo `1-3,5` o `2 a 4` (o `todas`).
 - **Papel oficio o A4:** la tarjeta te recuerda ponerlo en la bandeja.
+- **Orientación:** cada toque cambia entre automática, vertical y horizontal.
+  - **Automática** (como viene): cada página o foto acostada se gira para llenar la hoja.
+  - **Vertical:** todo sale derecho, como se ve en la pantalla; una página acostada sale completa pero más chica, a lo ancho de la hoja.
+  - **Horizontal:** todo sale acostado, girado un cuarto de vuelta (lo de arriba queda en la orilla izquierda de la hoja); una página parada sale más chica.
+  - En horizontal, **a doble cara la vuelta es por el lado corto**, para que las hojas se pasen como un libro acostado (el botón lo dice: «📑 Doble cara (lado corto)»).
 - Las fotos traen menos botones: salen completas en una hoja.
 - La tarjeta avisa cuántas hojas va a usar y, si son más de 20 páginas, te lo marca para que lo revises.
 - Si no aprietas nada en 24 horas, la tarjeta caduca y no se imprime.
 
 Al apretar «Imprimir», la tarjeta cambia a **«🖨️ Imprimiendo…»** con un botón **Cancelar** y, cuando sale, a **«✅ Impreso»**. Si la impresora se atora (sin papel, tapa abierta, papel atorado, apagada) te avisa y, si en 30 minutos no sale, lo cancela y te lo dice. Los mensajes van sin sonido.
 
-**Atajo:** si en el comentario del archivo escribes lo que quieres, la tarjeta llega con eso ya marcado. Entiende `bn` (o `blanco y negro`), `color`, `doble cara` (y `borde corto`), `una cara`, `2 copias` (o `x2`), `págs 1-3,5`, `papel oficio`, `en A4` y `calidad alta`. El comentario vale solo para el archivo que lo lleva.
+**Atajo:** si en el comentario del archivo escribes lo que quieres, la tarjeta llega con eso ya marcado. Entiende `bn` (o `blanco y negro`), `color`, `doble cara` (y `borde corto`), `una cara`, `2 copias` (o `x2`), `págs 1-3,5`, `papel oficio`, `en A4`, `horizontal`, `vertical` y `calidad alta`. El comentario vale solo para el archivo que lo lleva.
 
 ### Por Nextcloud
 
@@ -49,7 +55,8 @@ Solo **PDF, JPG y PNG**, de hasta 20 MB (Telegram no deja a los bots bajar archi
 - Un Word o un Excel: guárdalo como PDF y mándalo.
 - Fotos del iPhone: mándalas como foto, no como archivo; así Telegram las convierte a JPG (el formato HEIC no se imprime).
 - Un PDF con contraseña para abrirlo no se puede imprimir: quítasela. Uno que se abre sin contraseña pero está «protegido» sí sale.
-- Las fotos salen completas en la hoja, sin recortarse; si vienen acostadas, se giran para aprovecharla.
+- Las fotos salen completas en la hoja, sin recortarse; si vienen acostadas, se giran para aprovecharla (salvo que escojas «vertical»).
+- Con orientación vertical u horizontal, el add-on acomoda cada página en la hoja antes de mandarla: lo que en el PDF solo es una anotación (un campo llenado, un sello, una firma) queda dibujado en la página.
 - En blanco y negro, el add-on pasa el archivo a gris antes de mandarlo y le pide a la impresora imprimir solo en negro.
 
 ## Seguridad
