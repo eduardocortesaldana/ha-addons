@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.2.0
+
+- **Tarjeta con botones:** cada archivo que llega (por Telegram o a la carpeta de Nextcloud) recibe una tarjeta que dice cómo va a salir y deja cambiar color, caras, copias, papel, páginas y calidad. Nada se imprime hasta apretar «Imprimir». Las páginas se escriben después de apretar «Páginas».
+- El comentario del archivo (o los corchetes del nombre) solo deja las opciones ya marcadas en la tarjeta.
+- Los mensajes van sin sonido (pensado para el chat privado con el bot, donde llegan las alertas fuertes).
+- Las preguntas que dejó la 0.1.0 se pueden seguir contestando.
+
 ## 0.1.0
 
 - Primera versión. Imprime en la impresora de la casa lo que llega a un chat o tema de Telegram (a través de Home Assistant) o a la carpeta «Imprimir» de Nextcloud: PDF, JPG y PNG.

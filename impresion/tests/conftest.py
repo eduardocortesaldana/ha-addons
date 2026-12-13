@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))       # muestras
 
 from impresion.config import Config, Lugar  # noqa: E402
 from impresion.estado import Estado  # noqa: E402
-from impresion.ha import ErrorHa  # noqa: E402
+from impresion.ha import ErrorHa, teclado  # noqa: E402
 from impresion.ipp import ErrorIpp  # noqa: E402
 from impresion.nextcloud import FaltaCarpeta, YaExiste  # noqa: E402
 from impresion.opciones import Opciones  # noqa: E402
@@ -49,10 +49,14 @@ class HaFalso:
             f.write(self.archivos[file_id])
         return ruta
 
+    @staticmethod
+    def _renglones(botones):
+        return [list(r) for r in teclado(botones) or []]
+
     def enviar(self, chat, texto, tema=None, responder_a=None, botones=None, sonido=False):
         self._revisar()
         self.siguiente += 1
-        self.mensajes[(chat, self.siguiente)] = {"texto": texto, "botones": list(botones or []), "tema": tema,
+        self.mensajes[(chat, self.siguiente)] = {"texto": texto, "botones": self._renglones(botones), "tema": tema,
                                                  "responder_a": responder_a, "sonido": sonido, "borrado": False}
         return self.siguiente
 
@@ -61,7 +65,10 @@ class HaFalso:
         m = self.mensajes.get((chat, numero))
         if m is None or m["borrado"]:
             raise ErrorHa("telegram_bot.edit_message: respuesta 400: mensaje no encontrado")
-        m.update(texto=texto, botones=list(botones or []), editado=True)
+        if m["texto"] == texto and m["botones"] == self._renglones(botones):
+            raise ErrorHa("telegram_bot.edit_message: respuesta 400: Message is not modified")
+        m.update(texto=texto, botones=self._renglones(botones), editado=True)
+        self.ediciones = getattr(self, "ediciones", 0) + 1
 
     def borrar(self, chat, numero):
         self._revisar()
@@ -82,9 +89,20 @@ class HaFalso:
         numero = max(n for (_, n), m in self.mensajes.items() if not m["borrado"])
         return numero, next(m for (_, n), m in self.mensajes.items() if n == numero)
 
-    def boton(self, numero, cual=0):
-        m = next(m for (_, n), m in self.mensajes.items() if n == numero)
-        return m["botones"][cual][1]
+    def mensaje(self, numero):
+        return next(m for (_, n), m in self.mensajes.items() if n == numero)
+
+    def comando(self, numero, accion):
+        """El comando del botón cuya acción es `accion` («ok», «bn», «mas»…) o que empieza con ella
+        («/impr_cancelar»)."""
+        for renglon in self.mensaje(numero)["botones"]:
+            for texto, comando in renglon:
+                if comando.endswith(f" {accion}") or comando.startswith(accion):
+                    return comando
+        raise AssertionError(f"no hay botón «{accion}» en el mensaje {numero}")
+
+    def etiquetas(self, numero):
+        return [texto for renglon in self.mensaje(numero)["botones"] for texto, _ in renglon]
 
 
 class CupsFalso:
@@ -242,3 +260,9 @@ def archivo_tg(mundo, datos, nombre=None, mime=None, texto=None, msg=None, chat=
 
 def boton(comando, usuario=LALO, cb="cb1", chat=GRUPO):
     return {"id": cb, "data": comando, "user_id": usuario, "chat_id": chat, "message": {}}
+
+
+def texto_tg(mundo, texto, chat=GRUPO, tema=TEMA, usuario=LALO):
+    """El evento telegram_text de un mensaje escrito."""
+    mundo.ha.siguiente += 1
+    return {"id": mundo.ha.siguiente, "chat_id": chat, "message_thread_id": tema, "user_id": usuario, "text": texto}

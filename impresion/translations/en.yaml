@@ -7,7 +7,7 @@ configuration:
     description: Su dirección IPP. La Brother de la casa es ipp://192.168.0.68/ipp/print.
   telegram_chats:
     name: Chats de Telegram
-    description: "Dónde se reciben archivos para imprimir: el número del chat, o chat/tema para un tema de un grupo. También sirve pegar la liga del tema (https://t.me/c/…/…). Separados por coma. El primero recibe los avisos de Nextcloud."
+    description: "Dónde se reciben archivos para imprimir: el número del chat (tu chat privado con el bot), o chat/tema para un tema de un grupo (también sirve pegar la liga del tema). Separados por coma. El primero recibe las tarjetas de Nextcloud."
   telegram_usuarios:
     name: Usuarios de Telegram
     description: IDs de quienes pueden imprimir y apretar los botones, separados por coma. Vacío = nadie.
@@ -36,8 +36,8 @@ configuration:
     name: Doble cara siempre
     description: Si está apagado, se pide por archivo con «doble cara».
   max_paginas:
-    name: Preguntar arriba de
-    description: Si un archivo da más páginas que esto (contando copias), pregunta antes de imprimir.
+    name: Marcar arriba de
+    description: Si un archivo da más páginas que esto (contando copias), la tarjeta te lo marca para que lo revises.
   max_mb:
     name: Tamaño máximo (MB)
     description: Telegram no deja a los bots bajar archivos de más de 20 MB.

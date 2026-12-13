@@ -1,6 +1,6 @@
-"""Lo que hace el add-on con cada archivo, venga de Telegram o de la carpeta «Imprimir» de Nextcloud:
-revisarlo, entender las opciones, preguntar si son muchas páginas, mandarlo a la impresora y avisar cómo
-terminó. En los registros nunca van nombres de archivo ni el texto de los mensajes: solo números."""
+"""Lo que hace el add-on con cada archivo, venga de Telegram o de la carpeta «Imprimir» de Nextcloud: revisarlo,
+mandar una tarjeta con botones para escoger cómo imprimirlo, mandarlo a la impresora cuando se aprieta
+«Imprimir» y avisar cómo terminó. En los registros nunca van nombres de archivo ni textos: solo números."""
 import logging
 import os
 import re
@@ -10,24 +10,27 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from . import archivos
-from .archivos import Rechazo
+from .archivos import TIPOS, Rechazo
 from .cups import ErrorCups, motivo_final, problemas
 from .ha import ErrorHa
 from .ipp import ErrorIpp
 from .nextcloud import AccesoNegado, FaltaCarpeta, YaExiste
-from .opciones import ErrorOpciones, interpretar, paginas_elegidas, resumen
+from .opciones import (MAX_COPIAS, PAPELES, ErrorOpciones, Opciones, hojas, interpretar, paginas_elegidas,
+                       rango_escrito, resumen)
 
 log = logging.getLogger("impresion")
 
 CARPETA_TRABAJO = "/media/impresion/entrada"
 IMPRESOS, NO_IMPRESOS, EN_ESPERA = "Impresos", "No impresos", "En espera"
-HORAS_PREGUNTA = 24           # una pregunta («¿lo imprimo?») sin contestar caduca
+HORAS_TARJETA = 24            # una tarjeta sin «Imprimir» caduca
+SEG_ESCRIBIR = 600            # tiempo para escribir las páginas después de apretar «Páginas»
 SEG_DIRECTO = 15              # cada cuánto se le pregunta a la impresora misma mientras un trabajo no sale
 SEG_PROBLEMA = 20             # un problema de la impresora tiene que durar esto para avisarlo
 SEG_SUBIENDO = 15             # en Nextcloud, un archivo más reciente que esto puede estar subiéndose
 MAX_FALLAS_CUPS = 100         # preguntas seguidas sin respuesta de CUPS (unos 5 min) antes de dar un trabajo por perdido
 NO_TIPO = ("solo imprimo PDF, JPG y PNG (un Word o un Excel, guárdalo como PDF; una foto de iPhone, "
            "mándala como foto)")
+CAMPOS_ORIGEN = ("origen", "chat", "tema", "msg")
 
 
 @dataclass
@@ -35,7 +38,7 @@ class Preparado:
     ruta: str
     tipo: str             # pdf, jpg o png (por su contenido)
     paginas_doc: int
-    opciones: object      # Opciones
+    opciones: Opciones
     por_copia: int        # páginas que salen de una copia
 
     @property
@@ -48,6 +51,10 @@ class Preparado:
 
     def resumen(self, base):
         return resumen(self.opciones, self.por_copia, self.paginas_doc, self.es_imagen, base)
+
+
+def _origen(p):
+    return {k: p.get(k) for k in CAMPOS_ORIGEN}
 
 
 class Servicio:
@@ -64,16 +71,15 @@ class Servicio:
         self.correr = correr
         self._directo = (float("-inf"), [])   # (cuándo, problemas) de la última pregunta a la impresora
 
-    # ------------------------------------------------------------------ mensajes
-    def _enviar(self, origen, texto, botones=None, sonido=False, contestar=True):
+    # ------------------------------------------------------------------ mensajes (todos sin sonido)
+    def _enviar(self, origen, texto, botones=None, contestar=True):
         chat = origen.get("chat")
         if chat is None:
             log.info("[sin chat de avisos] %s", texto.split(" ", 1)[0])
             return None
         try:
             return self.ha.enviar(chat, texto, tema=origen.get("tema") or None,
-                                  responder_a=origen.get("msg") if contestar else None,
-                                  botones=botones, sonido=sonido)
+                                  responder_a=origen.get("msg") if contestar else None, botones=botones)
         except ErrorHa as e:
             log.error("No pude mandar un mensaje por Telegram: %s", e)
             return None
@@ -89,13 +95,13 @@ class Servicio:
         return self._enviar(origen, texto, botones)
 
     def _reemplazar(self, origen, numero, texto, botones=None):
-        """Borra el mensaje `numero` y manda `texto` como uno nuevo, con sonido (para lo que hay que ver)."""
+        """Borra el mensaje `numero` y manda `texto` como uno nuevo, para que quede al final del chat."""
         if numero and origen.get("chat") is not None:
             try:
                 self.ha.borrar(origen["chat"], numero)
             except ErrorHa as e:
                 log.warning("No pude borrar un mensaje de Telegram: %s", e)
-        return self._enviar(origen, texto, botones, sonido=True)
+        return self._enviar(origen, texto, botones)
 
     def _contestar_boton(self, cb, texto):
         if not cb:
@@ -116,16 +122,35 @@ class Servicio:
         if meta.get(f"aviso_{clave}") == hoy:
             return
         meta[f"aviso_{clave}"] = hoy
-        self._enviar(self._origen_nc(), texto, sonido=True, contestar=False)
+        self._enviar(self._origen_nc(), texto, contestar=False)
         self.estado.guardar()
 
     # ------------------------------------------------------------------ revisar y mandar
-    def _preparar(self, ruta, declarado, texto):
-        tipo, paginas = archivos.revisar(ruta, declarado, **({"correr": self.correr} if self.correr else {}))
+    def _revisar(self, ruta, declarado):
+        return archivos.revisar(ruta, declarado, **({"correr": self.correr} if self.correr else {}))
+
+    def _opciones_iniciales(self, texto, tipo, paginas):
+        """Las de siempre más lo que diga el comentario (o los corchetes del nombre). Si algo no se puede, se
+        deja como siempre y se explica en la tarjeta."""
+        nota = ""
         try:
             o = interpretar(texto, self.cfg.base)
-            if tipo != "pdf" and o.paginas:
-                o = replace(o, paginas="")      # una foto no tiene páginas que escoger
+        except ErrorOpciones as e:
+            o, nota = self.cfg.base, f"No usé lo que escribiste: {e}."
+        if tipo != "pdf":
+            o = replace(o, paginas="", caras="una")     # una foto: una hoja
+        elif o.paginas:
+            try:
+                paginas_elegidas(o.paginas, paginas)
+            except ErrorOpciones as e:
+                o, nota = replace(o, paginas=""), f"{str(e)[:1].upper()}{str(e)[1:]}; dejé todas."
+        return o, nota
+
+    def _preparar(self, ruta, declarado, o):
+        tipo, paginas = self._revisar(ruta, declarado)
+        if tipo != "pdf":
+            o = replace(o, paginas="", caras="una")
+        try:
             por_copia = paginas_elegidas(o.paginas, paginas) if tipo == "pdf" else 1
         except ErrorOpciones as e:
             raise Rechazo(str(e)) from e
@@ -159,8 +184,7 @@ class Servicio:
         else:
             numero_msg = self._enviar(origen, texto, botones)
         self.estado.d["trabajos"][clave] = {
-            **{k: origen.get(k) for k in ("origen", "chat", "tema", "msg")},
-            "cups": numero, "etiqueta": etiqueta, "resumen": res, "paginas": prep.total,
+            **_origen(origen), "cups": numero, "etiqueta": etiqueta, "resumen": res, "paginas": prep.total,
             "msg_estado": numero_msg, "inicio": self.reloj(), **(extra or {})}
         self.estado.guardar()
         log.info("Trabajo %s en la impresora (%s, %s página(s) en total).", numero, prep.tipo.upper(), prep.total)
@@ -185,23 +209,194 @@ class Servicio:
             raise
         return destino, opciones
 
-    def _preguntar(self, origen, prep, etiqueta, extra, numero_msg=None):
+    # ------------------------------------------------------------------ la tarjeta
+    def _op_de(self, p):
+        if isinstance(p.get("op"), dict):
+            return Opciones.de_dict(p["op"], self.cfg.base)
+        try:      # preguntas de la versión 0.1.0: solo guardaban el texto
+            return interpretar(p.get("texto") or "", self.cfg.base)
+        except ErrorOpciones:
+            return self.cfg.base
+
+    def _texto_tarjeta(self, p):
+        o, tipo, paginas_doc = self._op_de(p), p.get("tipo", "pdf"), int(p.get("paginas_doc") or 1)
+        es_imagen = tipo != "pdf"
+        try:
+            por_copia = 1 if es_imagen else paginas_elegidas(o.paginas, paginas_doc)
+        except ErrorOpciones:
+            por_copia = paginas_doc
+        total, cuantas_hojas = por_copia * o.copias, hojas(o, por_copia, es_imagen)
+        if es_imagen:
+            cabeza = f"🖼️ {p['etiqueta']} · {TIPOS.get(tipo, tipo.upper())}"
+        else:
+            cabeza = f"📄 {p['etiqueta']} · PDF de {paginas_doc} página" + ("s" if paginas_doc != 1 else "")
+        lineas = [("🧪 Simulación · " if self.simular else "") + cabeza,
+                  f"Va a salir: {resumen(o, por_copia, paginas_doc, es_imagen)}"]
+        if total != por_copia or cuantas_hojas != total:
+            lineas.append(f"En total: {total} página{'s' if total != 1 else ''} en {cuantas_hojas} "
+                          f"hoja{'s' if cuantas_hojas != 1 else ''}")
+        if total > self.cfg.max_paginas:
+            lineas.append(f"⚠️ Son {total} páginas: revisa antes de imprimir.")
+        if o.papel != self.cfg.base.papel:
+            lineas.append(f"📏 Pon papel {PAPELES[o.papel][0]} en la bandeja.")
+        if p.get("nota"):
+            lineas.append(f"⚠️ {p['nota']}")
+        if p.get("escribiendo"):
+            lineas.append("✍️ Escríbeme las páginas que quieres, por ejemplo 1-3,5 (o «todas»).")
+        return "\n".join(lineas)
+
+    def _botones_tarjeta(self, token, p):
+        o, es_imagen = self._op_de(p), p.get("tipo", "pdf") != "pdf"
+
+        def boton(texto, accion, marcado=False):
+            return (f"{texto} ✓" if marcado else texto, f"/impr_t {token} {accion}")
+        renglones = [[boton("🎨 Color", "color", o.color == "color"), boton("⚫ Blanco y negro", "bn", o.color == "bn")]]
+        if not es_imagen:
+            doble = "📑 Doble cara (lado corto)" if o.caras == "corta" else "📑 Doble cara"
+            renglones.append([boton("📄 Una cara", "una", o.caras == "una"), boton(doble, "doble", o.caras != "una")])
+        renglones.append([boton("➖", "menos"), boton(f"{o.copias} copia{'s' if o.copias != 1 else ''}", "copias"),
+                          boton("➕", "mas")])
+        renglones.append([boton("Carta", "carta", o.papel == "carta"), boton("Oficio", "oficio", o.papel == "oficio"),
+                          boton("A4", "a4", o.papel == "a4")])
+        extra = []
+        if not es_imagen and int(p.get("paginas_doc") or 1) > 1:
+            extra.append(boton(f"🔢 Páginas: {o.paginas.replace(',', ', ') or 'todas'}", "paginas"))
+        extra.append(boton("✨ Calidad alta", "calidad", o.calidad_alta))
+        renglones.append(extra)
+        renglones.append([boton("🖨️ Imprimir", "ok"), boton("✖️ Cancelar", "no")])
+        return renglones
+
+    def _tarjeta_nueva(self, origen, etiqueta, tipo, paginas_doc, o, nota, extra):
         token = secrets.token_hex(4)
-        res = prep.resumen(self.cfg.base)
-        o = prep.opciones
-        cuantas = (f"{prep.por_copia} páginas × {o.copias} copias = {prep.total} páginas" if o.copias > 1
-                   else f"{prep.total} páginas")
-        texto = (("🧪 Simulación: " if self.simular else "") +
-                 f"📄 {etiqueta} son {cuantas}. ¿Lo imprimo? — {res}")
-        botones = [(f"🖨️ Sí, {prep.total} págs", f"/impr_si {token}"), ("No", f"/impr_no {token}")]
-        numero = self._editar(origen, numero_msg, texto, botones) if numero_msg else self._enviar(origen, texto,
-                                                                                                    botones)
-        self.estado.d["espera"][token] = {**{k: origen.get(k) for k in ("origen", "chat", "tema", "msg")},
-                                          "etiqueta": etiqueta, "msg_pregunta": numero, "creado": self.reloj(),
-                                          **extra}
+        p = {**_origen(origen), "etiqueta": etiqueta, "tipo": tipo, "paginas_doc": paginas_doc, "op": o.a_dict(),
+             "nota": nota, "creado": self.reloj(), **extra}
+        p["msg_tarjeta"] = self._enviar(origen, self._texto_tarjeta(p), self._botones_tarjeta(token, p))
+        self.estado.d["espera"][token] = p
         self.estado.guardar()
-        log.info("Pregunta antes de imprimir: %s páginas en total (el límite es %s).", prep.total,
-                 self.cfg.max_paginas)
+        log.info("Tarjeta para un %s de %s página(s).", tipo.upper(), paginas_doc)
+        return token
+
+    def _redibujar(self, token, p):
+        """Cambia la tarjeta en su lugar (sin mandar otra si falla: el botón sigue ahí)."""
+        numero = p.get("msg_tarjeta") or p.get("msg_pregunta")
+        if not numero or p.get("chat") is None:
+            return
+        try:
+            self.ha.editar(p["chat"], numero, self._texto_tarjeta(p), self._botones_tarjeta(token, p))
+        except ErrorHa as e:
+            log.warning("No pude cambiar la tarjeta: %s", e)
+
+    def _boton_tarjeta(self, arg, cb):
+        token, _, accion = arg.partition(" ")
+        p = self.estado.d["espera"].get(token)
+        if p is None:
+            self._contestar_boton(cb, "Eso ya no está pendiente.")
+            return
+        if accion == "ok":
+            self._contestar_boton(cb, "Va.")
+            self._imprimir_tarjeta(token)
+            return
+        if accion == "no":
+            self._contestar_boton(cb, "No se imprime.")
+            self._descartar_tarjeta(token, f"🚫 No imprimí {p['etiqueta']}.")
+            return
+        o, es_imagen = self._op_de(p), p.get("tipo", "pdf") != "pdf"
+        if accion == "paginas":
+            p["escribiendo"] = self.reloj()
+            self.estado.guardar()
+            self._redibujar(token, p)
+            self._contestar_boton(cb, "Escríbeme las páginas, por ejemplo 1-3,5")
+            return
+        cambios = {"color": {"color": "color"}, "bn": {"color": "bn"}, "una": {"caras": "una"},
+                   "doble": {"caras": "larga" if o.caras == "una" else o.caras},
+                   "menos": {"copias": max(1, o.copias - 1)}, "mas": {"copias": min(MAX_COPIAS, o.copias + 1)},
+                   "carta": {"papel": "carta"}, "oficio": {"papel": "oficio"}, "a4": {"papel": "a4"},
+                   "calidad": {"calidad_alta": not o.calidad_alta}, "copias": {}}
+        if accion not in cambios or (es_imagen and accion in ("una", "doble")):
+            self._contestar_boton(cb, "No conozco ese botón.")
+            return
+        nuevo = replace(o, **cambios[accion])
+        avisos = {"color": "A color", "bn": "Blanco y negro", "una": "Una cara", "doble": "Doble cara",
+                  "carta": "Papel carta", "oficio": "Papel oficio: ponlo en la bandeja",
+                  "a4": "Papel A4: ponlo en la bandeja",
+                  "calidad": "Calidad alta" if nuevo.calidad_alta else "Calidad normal"}
+        aviso = avisos.get(accion) or f"{nuevo.copias} copia{'s' if nuevo.copias != 1 else ''}"
+        if nuevo != o:
+            p["op"] = nuevo.a_dict()
+            self.estado.guardar()
+            self._redibujar(token, p)
+        self._contestar_boton(cb, aviso)
+
+    def procesar_texto(self, d):
+        """Las páginas escritas después de apretar «Páginas» en una tarjeta."""
+        try:
+            usuario = int(d.get("user_id"))
+        except (TypeError, ValueError):
+            return
+        lugar = self.cfg.lugar_de(d.get("chat_id"), d.get("message_thread_id"))
+        if lugar is None or usuario not in self.cfg.usuarios:
+            return
+        ahora = self.reloj()
+        esperando = [(p["escribiendo"], token, p) for token, p in self.estado.d["espera"].items()
+                     if p.get("escribiendo") and p.get("chat") == lugar.chat and int(p.get("tema") or 0) == lugar.tema]
+        if not esperando:
+            return
+        cuando, token, p = max(esperando, key=lambda x: x[0])
+        if ahora - cuando > SEG_ESCRIBIR:
+            p.pop("escribiendo", None)
+            self.estado.guardar()
+            self._redibujar(token, p)
+            return
+        texto = str(d.get("text") or "").strip()
+        o = self._op_de(p)
+        try:
+            if re.fullmatch(r"(?i)\s*(todas|todo|all)\s*", texto):
+                rango = ""
+            else:
+                rango = rango_escrito(texto)
+                paginas_elegidas(rango, int(p.get("paginas_doc") or 1))
+        except ErrorOpciones as e:
+            self._enviar({**_origen(p), "msg": d.get("id")}, f"{str(e)[:1].upper()}{str(e)[1:]}. Escríbelas como "
+                                                             "1-3,5, o «todas».")
+            return
+        p["op"] = replace(o, paginas=rango).a_dict()
+        p.pop("escribiendo", None)
+        self.estado.guardar()
+        self._redibujar(token, p)
+        if d.get("id"):
+            try:
+                self.ha.borrar(p["chat"], d["id"])      # el chat queda solo con la tarjeta
+            except ErrorHa:
+                pass
+
+    def _descartar_tarjeta(self, token, texto):
+        p = self.estado.d["espera"].pop(token, None)
+        if p is None:
+            return
+        if p.get("origen") == "nextcloud" and not self.simular and p.get("nc_nombre"):
+            if self._nc_mover_a(EN_ESPERA, p["nc_nombre"], NO_IMPRESOS):
+                texto += f" Lo dejé en «{self.cfg.nc_carpeta}/{NO_IMPRESOS}»."
+        self._editar(_origen(p), p.get("msg_tarjeta") or p.get("msg_pregunta"), texto)
+        self.estado.guardar()
+
+    def _imprimir_tarjeta(self, token):
+        p = self.estado.d["espera"].pop(token, None)
+        if p is None:
+            return
+        self.estado.guardar()
+        origen, numero, o = _origen(p), p.get("msg_tarjeta") or p.get("msg_pregunta"), self._op_de(p)
+        if p.get("origen") == "telegram":
+            self._de_telegram_imprimir(origen, p["file_id"], p["tipo"], p["etiqueta"], o, numero)
+        else:
+            self._nc_imprimir_tarjeta(origen, p, o, numero)
+        self.estado.guardar()
+
+    def _caducar_tarjetas(self):
+        ahora = self.reloj()
+        for token, p in list(self.estado.d["espera"].items()):
+            if ahora - p.get("creado", ahora) >= HORAS_TARJETA * 3600:
+                self._descartar_tarjeta(token, f"⌛ Ya no esperé más: no imprimí {p['etiqueta']}. Si lo quieres, "
+                                               "vuelve a mandarlo.")
 
     # ------------------------------------------------------------------ Telegram
     def procesar(self, tipo, datos):
@@ -209,6 +404,8 @@ class Servicio:
             self.procesar_archivo(datos)
         elif tipo == "boton":
             self.procesar_boton(datos)
+        elif tipo == "texto":
+            self.procesar_texto(datos)
 
     def procesar_archivo(self, d):
         chat, tema, msg = d.get("chat_id"), d.get("message_thread_id"), d.get("id")
@@ -245,10 +442,21 @@ class Servicio:
                                  f"{self.cfg.max_mb} MB.")
             self.estado.guardar()
             return
-        self._de_telegram(origen, d["file_id"], declarado, etiqueta, texto)
+        ruta = self._bajar_de_telegram(origen, d["file_id"], declarado, etiqueta)
+        if ruta is None:
+            return
+        try:
+            tipo, paginas = self._revisar(ruta, declarado)
+            o, nota = self._opciones_iniciales(texto, tipo, paginas)
+            self._tarjeta_nueva(origen, etiqueta, tipo, paginas, o, nota, {"file_id": d["file_id"]})
+        except Rechazo as e:
+            log.info("Archivo de Telegram rechazado: %s", e)
+            self._enviar(origen, f"❌ No imprimí {etiqueta}: {e}.")
+        finally:
+            archivos.borrar(ruta)
         self.estado.guardar()
 
-    def _de_telegram(self, origen, file_id, declarado, etiqueta, texto, confirmado=False, numero_msg=None):
+    def _bajar_de_telegram(self, origen, file_id, declarado, etiqueta, numero_msg=None):
         nombre_local = f"tg_{secrets.token_hex(6)}.{declarado}"
         ruta = os.path.join(self.carpeta, nombre_local)    # donde se le pidió a Home Assistant que lo deje
         try:
@@ -258,14 +466,16 @@ class Servicio:
         except ErrorHa as e:
             log.error("No pude bajar el archivo de Telegram: %s", e)
             self._editar(origen, numero_msg, f"❌ No pude bajar {etiqueta} de Telegram; vuelve a mandarlo en un rato.")
+            archivos.borrar(ruta)
+            return None
+        return ruta
+
+    def _de_telegram_imprimir(self, origen, file_id, declarado, etiqueta, o, numero_msg):
+        ruta = self._bajar_de_telegram(origen, file_id, declarado, etiqueta, numero_msg)
+        if ruta is None:
             return
         try:
-            prep = self._preparar(ruta, declarado, texto)
-            if not confirmado and prep.total > self.cfg.max_paginas:
-                self._preguntar(origen, prep, etiqueta, {"file_id": file_id, "tipo": declarado, "texto": texto},
-                                numero_msg)
-                return
-            self._mandar(origen, prep, etiqueta, numero_msg)
+            self._mandar(origen, self._preparar(ruta, declarado, o), etiqueta, numero_msg)
         except Rechazo as e:
             log.info("Archivo de Telegram rechazado: %s", e)
             self._editar(origen, numero_msg, f"❌ No imprimí {etiqueta}: {e}.")
@@ -285,43 +495,14 @@ class Servicio:
             log.info("Botón apretado por un usuario que no está en telegram_usuarios (%s).", usuario)
             self._contestar_boton(cb, "Este botón no es para ti.")
             return
-        if orden == "/impr_si":
-            self._si(arg, cb)
-        elif orden == "/impr_no":
-            self._no(arg, cb)
+        if orden == "/impr_t":
+            self._boton_tarjeta(arg, cb)
+        elif orden in ("/impr_si", "/impr_no"):      # preguntas de la versión 0.1.0
+            self._boton_tarjeta(f"{arg} {'ok' if orden == '/impr_si' else 'no'}", cb)
         elif orden == "/impr_cancelar":
             self._cancelar(arg, cb)
         else:
             self._contestar_boton(cb, "No conozco ese botón.")
-
-    def _si(self, token, cb):
-        p = self.estado.d["espera"].pop(token, None)
-        if p is None:
-            self._contestar_boton(cb, "Eso ya no está pendiente.")
-            return
-        self.estado.guardar()
-        self._contestar_boton(cb, "Va.")
-        origen = {k: p.get(k) for k in ("origen", "chat", "tema", "msg")}
-        if p.get("origen") == "telegram":
-            self._de_telegram(origen, p["file_id"], p["tipo"], p["etiqueta"], p.get("texto") or "",
-                              confirmado=True, numero_msg=p.get("msg_pregunta"))
-        else:
-            self._nc_confirmado(origen, p)
-        self.estado.guardar()
-
-    def _no(self, token, cb):
-        p = self.estado.d["espera"].pop(token, None)
-        if p is None:
-            self._contestar_boton(cb, "Eso ya no está pendiente.")
-            return
-        self._contestar_boton(cb, "No se imprime.")
-        origen = {k: p.get(k) for k in ("origen", "chat", "tema", "msg")}
-        texto = f"🚫 No imprimí {p['etiqueta']}."
-        if p.get("origen") == "nextcloud" and not self.simular:
-            if self._nc_mover_a(EN_ESPERA, p["nc_nombre"], NO_IMPRESOS):
-                texto += f" Lo dejé en «{self.cfg.nc_carpeta}/{NO_IMPRESOS}»."
-        self._editar(origen, p.get("msg_pregunta"), texto)
-        self.estado.guardar()
 
     def _cancelar(self, clave, cb):
         t = self.estado.d["trabajos"].get(clave)
@@ -344,7 +525,7 @@ class Servicio:
 
     def seguir(self):
         """Pregunta a CUPS por cada trabajo pendiente y avisa cuando termina o se atora."""
-        self._caducar_preguntas()
+        self._caducar_tarjetas()
         trabajos = self.estado.d["trabajos"]
         if not trabajos:
             return
@@ -450,39 +631,25 @@ class Servicio:
             log.info("Trabajo %s: se perdió su seguimiento (reinicio).", t.get("cups"))
         else:
             if como == "cancelado" and t.get("cancelado_por") == "tu":
-                texto, sonido = f"🚫 Cancelado {etiqueta}.", False
+                texto, nuevo = f"🚫 Cancelado {etiqueta}.", False
             elif como == "cancelado" and t.get("cancelado_por") == "tiempo":
-                texto, sonido = (f"❌ No se imprimió {etiqueta}: la impresora no lo sacó en "
-                                 f"{self.cfg.espera_max_min} min y lo cancelé."), True
+                texto, nuevo = (f"❌ No se imprimió {etiqueta}: la impresora no lo sacó en "
+                                f"{self.cfg.espera_max_min} min y lo cancelé."), True
             elif como == "cancelado":
-                texto, sonido = f"🚫 Se canceló {etiqueta} (desde la impresora).", True
+                texto, nuevo = f"🚫 Se canceló {etiqueta} (desde la impresora).", True
             else:
                 motivo = motivo_final((e or {}).get("razones")) or "la impresora o la conversión fallaron"
-                texto, sonido = f"❌ No se imprimió {etiqueta}: {motivo}.", True
+                texto, nuevo = f"❌ No se imprimió {etiqueta}: {motivo}.", True
             if nc and not self.simular:
                 carpeta, _, nombre = nc.partition("/")
                 if self._nc_mover_a(carpeta, nombre, NO_IMPRESOS):
                     texto += f" Lo dejé en «{self.cfg.nc_carpeta}/{NO_IMPRESOS}»."
-            if sonido:
+            if nuevo:
                 self._reemplazar(t, numero, texto)
             else:
                 self._editar(t, numero, texto)
             log.info("Trabajo %s terminó sin imprimirse (%s).", t["cups"], t.get("cancelado_por") or como)
         self.estado.d["trabajos"].pop(clave, None)
-
-    def _caducar_preguntas(self):
-        ahora = self.reloj()
-        for token, p in list(self.estado.d["espera"].items()):
-            if ahora - p.get("creado", ahora) < HORAS_PREGUNTA * 3600:
-                continue
-            self.estado.d["espera"].pop(token)
-            texto = f"⌛ Ya no esperé más: no imprimí {p['etiqueta']}. Si lo quieres, vuelve a mandarlo."
-            if p.get("origen") == "nextcloud" and not self.simular:
-                if self._nc_mover_a(EN_ESPERA, p["nc_nombre"], NO_IMPRESOS):
-                    texto = (f"⌛ Ya no esperé más: no imprimí {p['etiqueta']}; está en "
-                             f"«{self.cfg.nc_carpeta}/{NO_IMPRESOS}».")
-            self._editar({k: p.get(k) for k in ("origen", "chat", "tema", "msg")}, p.get("msg_pregunta"), texto)
-            self.estado.guardar()
 
     # ------------------------------------------------------------------ arranque y prueba
     def arrancar(self):
@@ -594,6 +761,8 @@ class Servicio:
             self.estado.guardar()
 
     def _de_nextcloud(self, nombre, info):
+        """Lo revisa y manda su tarjeta; mientras, el archivo espera en «En espera» (así no se vuelve a anunciar).
+        Sin chat de Telegram no hay tarjeta: se imprime directo, con lo de siempre y lo de los corchetes."""
         origen = self._origen_nc()
         etiqueta = f"«{archivos.nombre_visible(nombre)}» (de Nextcloud)"
         declarado = archivos.tipo_declarado(nombre)
@@ -609,18 +778,20 @@ class Servicio:
         ruta = self._nc_bajar("", nombre, declarado)
         try:
             try:
-                prep = self._preparar(ruta, declarado, texto)
+                tipo, paginas = self._revisar(ruta, declarado)
             except Rechazo as e:
                 self._nc_rechazar("", nombre, origen, etiqueta, str(e))
                 return
-            if prep.total > self.cfg.max_paginas:
-                en_espera = nombre if self.simular else self._nc_mover("", nombre, EN_ESPERA)
-                self._preguntar(origen, prep, etiqueta, {"nc_nombre": en_espera, "tipo": declarado, "texto": texto})
+            o, nota = self._opciones_iniciales(texto, tipo, paginas)
+            if origen.get("chat") is None:
+                prep = self._preparar(ruta, declarado, o)
+                if self.simular:
+                    self._mandar(origen, prep, etiqueta)
+                else:
+                    self._nc_imprimir("", nombre, origen, prep, etiqueta)
                 return
-            if self.simular:
-                self._mandar(origen, prep, etiqueta)
-                return
-            self._nc_imprimir("", nombre, origen, prep, etiqueta)
+            en_espera = nombre if self.simular else self._nc_mover("", nombre, EN_ESPERA)
+            self._tarjeta_nueva(origen, etiqueta, tipo, paginas, o, nota, {"nc_nombre": en_espera})
         finally:
             archivos.borrar(ruta)
 
@@ -650,8 +821,8 @@ class Servicio:
         except Rechazo as e:
             self._nc_rechazar(IMPRESOS, quedo, origen, etiqueta, str(e), numero_msg)
 
-    def _nc_confirmado(self, origen, p):
-        nombre, etiqueta, numero = p["nc_nombre"], p["etiqueta"], p.get("msg_pregunta")
+    def _nc_imprimir_tarjeta(self, origen, p, o, numero):
+        nombre, etiqueta = p["nc_nombre"], p["etiqueta"]
         sub = "" if self.simular else EN_ESPERA
         try:
             ruta = self._nc_bajar(sub, nombre, p["tipo"])
@@ -663,7 +834,7 @@ class Servicio:
             return
         try:
             try:
-                prep = self._preparar(ruta, p["tipo"], p.get("texto") or "")
+                prep = self._preparar(ruta, p["tipo"], o)
             except Rechazo as e:
                 self._nc_rechazar(sub, nombre, origen, etiqueta, str(e), numero)
                 return

@@ -1,6 +1,7 @@
 """Escucha a Home Assistant por el websocket del Supervisor: los archivos que llegan al bot
-(`telegram_attachment`) y los botones (`telegram_callback`) que empiezan con «/impr_». Solo los pasa a la cola;
-de dónde vienen y quién los mandó se revisa en servicio.py."""
+(`telegram_attachment`), los botones (`telegram_callback`) que empiezan con «/impr_» y los textos
+(`telegram_text`, para cuando la tarjeta pide escribir las páginas). Solo los pasa a la cola; de dónde vienen y
+quién los mandó se revisa en servicio.py."""
 import json
 import logging
 import threading
@@ -8,7 +9,7 @@ import time
 
 log = logging.getLogger("impresion")
 PREFIJO = "/impr_"
-EVENTOS = {"telegram_attachment": "archivo", "telegram_callback": "boton"}
+EVENTOS = {"telegram_attachment": "archivo", "telegram_callback": "boton", "telegram_text": "texto"}
 
 
 class Escucha(threading.Thread):
