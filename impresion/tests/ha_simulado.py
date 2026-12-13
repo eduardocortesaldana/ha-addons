@@ -34,7 +34,7 @@ def servicio(nombre, datos, con_respuesta):
     respuesta = None
     if nombre == "telegram_bot/send_message":
         siguiente[0] += 1
-        respuesta = [{"chat_id": int(datos["chat_id"]), "message_id": siguiente[0]}]
+        respuesta = {"chats": [{"chat_id": int(datos["chat_id"]), "message_id": siguiente[0]}]}   # como HA 2026.12
     elif nombre == "telegram_bot/download_file":
         origen = CARPETA / "archivos" / datos["file_id"]
         if not origen.exists():

@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.2.1
+
+- Arreglo: los botones de la tarjeta no la cambiaban. Home Assistant contesta el número del mensaje enviado dentro de `{"chats": [...]}` y el add-on lo buscaba en otro lado, así que no sabía qué mensaje editar. Las tarjetas que llegaron con la 0.2.0 no se pueden editar: manda el archivo otra vez.
+
 ## 0.2.0
 
 - **Tarjeta con botones:** cada archivo que llega (por Telegram o a la carpeta de Nextcloud) recibe una tarjeta que dice cómo va a salir y deja cambiar color, caras, copias, papel, páginas y calidad. Nada se imprime hasta apretar «Imprimir». Las páginas se escriben después de apretar «Páginas».

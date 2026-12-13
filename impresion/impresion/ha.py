@@ -72,9 +72,12 @@ class Ha:
             except ErrorHa as e:
                 error = e
                 continue
-            for m in resp or []:
+            # Home Assistant contesta {"chats": [{"chat_id": …, "message_id": …}]}
+            mensajes = resp.get("chats") if isinstance(resp, dict) else resp
+            for m in mensajes or []:
                 if isinstance(m, dict) and m.get("message_id"):
                     return int(m["message_id"])
+            log.warning("Home Assistant no dijo el número del mensaje que mandó.")
             return None
         raise error
 

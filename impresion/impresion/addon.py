@@ -124,7 +124,7 @@ def describir(cfg, modo):
         log.warning("telegram_usuarios está vacío: nadie puede imprimir por Telegram ni apretar los botones.")
     log.info("Nextcloud: %s.", f"carpeta «{cfg.nc_carpeta}», cada {cfg.revisar_cada_seg} s" if cfg.nextcloud
              else "sin configurar")
-    log.info("De siempre: papel %s, %s, %s; pregunta arriba de %s páginas.", cfg.base.papel,
+    log.info("De siempre: papel %s, %s, %s; la tarjeta marca arriba de %s páginas.", cfg.base.papel,
              "blanco y negro" if cfg.base.color == "bn" else "color",
              "doble cara" if cfg.base.caras != "una" else "una cara", cfg.max_paginas)
 
