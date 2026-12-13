@@ -116,10 +116,18 @@ srv.arrancar()
 CONTROL.write_text(json.dumps({"segundos": 1}))
 
 
+def imprimir_tg(d):
+    """Lo que hace la persona: manda el archivo y aprieta «Imprimir» en la tarjeta."""
+    srv.procesar("archivo", d)
+    tarjeta = m.ha.ultimo()[0]
+    srv.procesar("boton", boton(m.ha.comando(tarjeta, "ok")))
+    return tarjeta
+
+
 def mandar(datos, **kw):
     antes = trabajos_brother()
     d = archivo_tg(m, datos, **kw)
-    srv.procesar("archivo", d)
+    imprimir_tg(d)
     termino = esperar(srv)
     return antes, termino
 
@@ -189,7 +197,7 @@ CONTROL.write_text(json.dumps({"razones": ["media-empty-error"], "detener": True
 antes = trabajos_brother()
 srv_reloj = [time.time()]
 srv.reloj = lambda: srv_reloj[0]
-srv.procesar("archivo", archivo_tg(m, pdf(1), nombre="Urgente.pdf"))
+imprimir_tg(archivo_tg(m, pdf(1), nombre="Urgente.pdf"))
 fin = time.time() + 40
 avisado = False
 while time.time() < fin and not avisado:
@@ -205,10 +213,9 @@ revisar(m.ha.ultimo()[1]["texto"].startswith("✅ Impreso «Urgente»"), "aviso 
 
 print("7) Cancelar desde Telegram")
 CONTROL.write_text(json.dumps({"detener": True}))
-srv.procesar("archivo", archivo_tg(m, pdf(2), nombre="Cancelar.pdf"))
-numero, _ = m.ha.ultimo()
+numero = imprimir_tg(archivo_tg(m, pdf(2), nombre="Cancelar.pdf"))
 time.sleep(1.5)
-srv.procesar("boton", boton(m.ha.boton(numero, 0)))
+srv.procesar("boton", boton(m.ha.comando(numero, "/impr_cancelar"), cb="cb2"))
 revisar(esperar(srv, 30), "terminó después de cancelar")
 revisar(m.ha.mensajes[(GRUPO, numero)]["texto"] == "🚫 Cancelado «Cancelar».",
         "aviso: " + m.ha.mensajes[(GRUPO, numero)]["texto"])
@@ -219,7 +226,7 @@ os.kill(int((CONTROL.parent / "brother.pid").read_text().split()[0]), 15)
 time.sleep(1)
 reloj = [time.time()]
 srv.reloj = lambda: reloj[0]
-srv.procesar("archivo", archivo_tg(m, pdf(1), nombre="Apagada.pdf"))
+imprimir_tg(archivo_tg(m, pdf(1), nombre="Apagada.pdf"))
 fin = time.time() + 90
 while srv.hay_trabajos() and time.time() < fin:
     srv.seguir()

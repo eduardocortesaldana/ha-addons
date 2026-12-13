@@ -11,6 +11,15 @@ class ErrorHa(RuntimeError):
     pass
 
 
+def teclado(botones):
+    """Botones de Telegram en el formato de Home Assistant: un renglón [(texto, comando)] o varios renglones
+    [[(texto, comando), …], …]."""
+    if not botones:
+        return None
+    renglones = botones if isinstance(botones[0], list) else [botones]
+    return [[[t, c] for t, c in renglon] for renglon in renglones if renglon]
+
+
 class Ha:
     def __init__(self, url_core, token):
         self.url = url_core.rstrip("/")
@@ -47,14 +56,14 @@ class Ha:
         return ruta
 
     def enviar(self, chat, texto, tema=None, responder_a=None, botones=None, sonido=False):
-        """Manda un mensaje y devuelve su número (message_id) o None. botones: [(texto, comando)] en un
-        renglón. Si el mensaje al que se contesta ya no existe, lo manda sin contestar a nadie."""
+        """Manda un mensaje y devuelve su número (message_id) o None. botones: un renglón [(texto, comando)] o
+        varios. Si el mensaje al que se contesta ya no existe, lo manda sin contestar a nadie."""
         datos = {"chat_id": int(chat), "message": texto, "parse_mode": "plain_text",
                  "disable_web_page_preview": True, "disable_notification": not sonido}
         if tema:
             datos["message_thread_id"] = int(tema)
         if botones:
-            datos["inline_keyboard"] = [[[t, c] for t, c in botones]]
+            datos["inline_keyboard"] = teclado(botones)
         intentos = [dict(datos, reply_to_message_id=int(responder_a)), datos] if responder_a else [datos]
         error = None
         for d in intentos:
@@ -74,7 +83,7 @@ class Ha:
         datos = {"chat_id": int(chat), "message_id": int(numero), "message": texto, "parse_mode": "plain_text",
                  "disable_web_page_preview": True}
         if botones:
-            datos["inline_keyboard"] = [[[t, c] for t, c in botones]]
+            datos["inline_keyboard"] = teclado(botones)
         self.servicio("telegram_bot.edit_message", datos)
 
     def borrar(self, chat, numero):

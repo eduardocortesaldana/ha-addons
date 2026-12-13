@@ -1,9 +1,10 @@
-"""Lo que entiende del texto que acompaña al archivo (el pie de foto en Telegram, o lo que va entre corchetes
-en el nombre del archivo en Nextcloud): color, caras, copias, páginas, papel y calidad. Reglas fijas, sin IA;
-lo que no entiende lo ignora, y el mensaje de «Imprimiendo…» dice cómo quedó todo para que se pueda cancelar."""
+"""Las opciones de impresión (color, caras, copias, páginas, papel y calidad) y lo que se entiende del texto
+que acompaña al archivo (el comentario en Telegram, o lo que va entre corchetes en el nombre en Nextcloud). Reglas
+fijas, sin IA; lo que no entiende lo ignora: la tarjeta de botones enseña cómo quedó todo antes de imprimir."""
+import math
 import re
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 
 PAPELES = {   # opción -> (nombre en los avisos, tamaño IPP de la Brother)
     "carta": ("carta", "na_letter_8.5x11in"),
@@ -40,6 +41,25 @@ class Opciones:
             o["print-quality"] = "5"
         if es_imagen:
             o["print-scaling"] = "fit"   # la foto completa en la hoja, sin recortarla
+        return o
+
+    def a_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def de_dict(cls, d, base=None):
+        """Desde lo guardado; lo que falte o no tenga sentido se toma de `base`."""
+        base = base or cls()
+        limpio = {f.name: d[f.name] for f in fields(cls) if isinstance(d, dict) and f.name in d}
+        o = replace(base, **limpio)
+        if o.color not in ("color", "bn"):
+            o = replace(o, color=base.color)
+        if o.caras not in CARAS:
+            o = replace(o, caras=base.caras)
+        if o.papel not in PAPELES:
+            o = replace(o, papel=base.papel)
+        if not isinstance(o.copias, int) or not 1 <= o.copias <= MAX_COPIAS:
+            o = replace(o, copias=1)
         return o
 
 
@@ -134,6 +154,23 @@ def interpretar(texto, base=None):
     if _CALIDAD.search(t):
         cambios["calidad_alta"] = True
     return replace(o, **cambios)
+
+
+def rango_escrito(texto):
+    """Las páginas que alguien escribe («1-3, 5», «2 a 4 y 7», «págs 1-2») como «1-3,5». ErrorOpciones si no se
+    entiende."""
+    t = _normalizar(texto)
+    t = re.sub(r"^(?:(?:solo|nada mas|las?|paginas?|pags?|pag|hojas?|p)\b\s*:?\s*)+", "", t)
+    palabras = set(re.findall(r"[a-z]+", t))
+    if not re.search(r"\d", t) or palabras - {"a", "al", "y"}:
+        raise ErrorOpciones(f"no entendí las páginas «{str(texto).strip()[:30]}»")
+    return _rango(t)
+
+
+def hojas(o, por_copia, es_imagen=False):
+    """Hojas de papel que se van a usar (a doble cara, cada copia empieza en hoja nueva)."""
+    por_hoja = 2 if (o.caras != "una" and not es_imagen) else 1
+    return math.ceil(por_copia / por_hoja) * o.copias
 
 
 def paginas_elegidas(rango, total):

@@ -8,36 +8,39 @@ El add-on no expone nada: no abre puertos ni tiene página. Recibe por Home Assi
 
 ### Por Telegram
 
-Comparte el PDF o la foto al tema «🖨️ Imprimir» del grupo (o al chat que pongas en `telegram_chats`). Si quieres algo distinto a lo de siempre, escríbelo en el comentario del archivo:
+Comparte el PDF o la foto a tu chat con el bot (o al chat que pongas en `telegram_chats`). El bot te contesta con una **tarjeta** que dice cómo va a salir y trae botones para cambiarlo:
 
-| Escribe | Qué hace |
-|---|---|
-| `bn` o `blanco y negro` | Sin color |
-| `color` | A color (si lo de siempre es `bn`) |
-| `doble cara` | Por los dos lados, volteando por el lado largo; `borde corto` para voltear por el lado corto |
-| `una cara` | Por un solo lado (si lo de siempre es doble cara) |
-| `2 copias`, `x2` o `dos copias` | Copias |
-| `págs 1-3,5` o `páginas 2 a 4` | Solo esas páginas de un PDF |
-| `papel oficio`, `en A4` | Otro papel (tiene que estar puesto en la bandeja) |
-| `calidad alta` | Más lento y con más tinta |
+```
+📄 «Contrato» · PDF de 3 páginas
+Va a salir: 3 págs · color · una cara · papel carta
+[🎨 Color ✓]  [⚫ Blanco y negro]
+[📄 Una cara ✓]  [📑 Doble cara]
+[➖]  [1 copia]  [➕]
+[Carta ✓]  [Oficio]  [A4]
+[🔢 Páginas: todas]  [✨ Calidad alta]
+[🖨️ Imprimir]  [✖️ Cancelar]
+```
 
-Por ejemplo: «bn doble cara 2 copias». Lo que no entiende lo ignora, y la respuesta dice cómo va a quedar, así que puedes cancelar si no es lo que querías.
+- Cada botón cambia la tarjeta al momento. **Nada se imprime hasta que aprietas «Imprimir».**
+- **Páginas:** aprieta el botón y escríbele las que quieres, por ejemplo `1-3,5` o `2 a 4` (o `todas`).
+- **Papel oficio o A4:** la tarjeta te recuerda ponerlo en la bandeja.
+- Las fotos traen menos botones: salen completas en una hoja.
+- La tarjeta avisa cuántas hojas va a usar y, si son más de 20 páginas, te lo marca para que lo revises.
+- Si no aprietas nada en 24 horas, la tarjeta caduca y no se imprime.
 
-Te contesta **«🖨️ Imprimiendo…»** con un botón **Cancelar** y, cuando sale, lo cambia a **«✅ Impreso»**. Si se atora (sin papel, tapa abierta, papel atorado, apagada) te avisa con sonido y, si en 30 minutos no sale, lo cancela y te lo dice.
+Al apretar «Imprimir», la tarjeta cambia a **«🖨️ Imprimiendo…»** con un botón **Cancelar** y, cuando sale, a **«✅ Impreso»**. Si la impresora se atora (sin papel, tapa abierta, papel atorado, apagada) te avisa y, si en 30 minutos no sale, lo cancela y te lo dice. Los mensajes van sin sonido.
 
-Si el archivo da más de 20 páginas (contando copias), primero pregunta, con botones **Sí** y **No**. Si no contestas en 24 horas, no lo imprime.
-
-El comentario vale solo para el archivo que lo lleva: si mandas varias fotos juntas, las que no lo traen salen con lo de siempre.
+**Atajo:** si en el comentario del archivo escribes lo que quieres, la tarjeta llega con eso ya marcado. Entiende `bn` (o `blanco y negro`), `color`, `doble cara` (y `borde corto`), `una cara`, `2 copias` (o `x2`), `págs 1-3,5`, `papel oficio`, `en A4` y `calidad alta`. El comentario vale solo para el archivo que lo lleva.
 
 ### Por Nextcloud
 
-Sube el archivo a la carpeta **«Imprimir»**. Las opciones van entre corchetes en el nombre: `Contrato [bn 2 copias].pdf`. En unos 20 segundos lo imprime y lo mueve:
+Sube el archivo a la carpeta **«Imprimir»**. En unos 20 segundos te llega su tarjeta por Telegram (al primer chat de `telegram_chats`) y el archivo pasa a `Imprimir/En espera` mientras decides. Las opciones también pueden ir entre corchetes en el nombre: `Contrato [bn 2 copias].pdf`.
 
 - `Imprimir/Impresos`: lo que se mandó a imprimir, con la fecha al principio del nombre.
 - `Imprimir/No impresos`: lo que no se pudo imprimir o decidiste no imprimir.
-- `Imprimir/En espera`: lo que tiene muchas páginas y espera tu respuesta (la pregunta llega por Telegram).
+- `Imprimir/En espera`: lo que espera que aprietes «Imprimir» en su tarjeta.
 
-Los avisos de Nextcloud llegan al primer chat de `telegram_chats`, con el nombre del archivo. Lo de `Impresos` y `No impresos` no se borra solo: bórralo cuando quieras.
+Lo de `Impresos` y `No impresos` no se borra solo: bórralo cuando quieras. Sin ningún chat de Telegram configurado, lo de la carpeta se imprime directo, con lo de siempre y lo de los corchetes.
 
 ## Qué imprime
 
@@ -62,7 +65,7 @@ Solo **PDF, JPG y PNG**, de hasta 20 MB (Telegram no deja a los bots bajar archi
 
 ## Antes de instalar
 
-1. **Dónde mandar los archivos.** Recomendado: un tema «🖨️ Imprimir» en el grupo Casa HA (el bot es administrador del grupo, así que ve lo que llega). En Telegram, mantén presionado el tema → **Copiar enlace**, y pega esa liga en `telegram_chats`. Ojo: lo que mandes al tema lo ven todos los del grupo. También sirve tu chat privado con el bot (pon tu número de chat).
+1. **Dónde mandar los archivos.** Recomendado: tu chat privado con el bot (pon tu número de chat en `telegram_chats`): solo tú ves lo que mandas. También sirve un tema de un grupo donde el bot sea administrador (pega la liga del tema); lo que mandes ahí lo ven todos los del grupo.
 2. **Tu ID de Telegram** en `telegram_usuarios` (el número de tu chat privado con el bot).
 3. **Nextcloud (opcional):** crea el usuario `impresion`. Como tú, crea la carpeta `Imprimir` y compártesela con permiso de editar. Luego, como `impresion`, genera una contraseña de aplicación (Ajustes personales → Seguridad).
 4. **La impresora prendida la primera vez** que arranque el add-on: CUPS le pregunta qué sabe hacer (tamaños, color, doble cara) y guarda esa descripción. Después ya puede arrancar aunque esté apagada.
@@ -79,7 +82,7 @@ Solo **PDF, JPG y PNG**, de hasta 20 MB (Telegram no deja a los bots bajar archi
 | `nc_huella_sha256` | Solo con un certificado propio (autofirmado). Con Let's Encrypt, vacía. |
 | `nc_carpeta` | La carpeta compartida, como la ve el usuario del add-on (`Imprimir`). |
 | `papel`, `color`, `doble_cara` | Lo de siempre: el papel de la bandeja, color o `bn`, y si imprime por los dos lados. Cada archivo lo puede cambiar. |
-| `max_paginas` | Arriba de cuántas páginas (contando copias) pregunta antes de imprimir. |
+| `max_paginas` | Arriba de cuántas páginas (contando copias) la tarjeta te lo marca para que lo revises. |
 | `max_mb` | Tamaño máximo de un archivo (20 MB como mucho, por Telegram). |
 | `espera_max_min` | Si la impresora no saca un trabajo en este tiempo (apagada, sin papel), lo cancela y avisa. |
 | `revisar_cada_seg` | Cada cuántos segundos revisa la carpeta de Nextcloud. |

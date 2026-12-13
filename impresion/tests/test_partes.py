@@ -91,15 +91,18 @@ def test_escucha():
                   {"type": "event", "event": {"event_type": "telegram_attachment", "data": adjunto}},
                   {"id": 2, "type": "result", "success": True},
                   {"type": "event", "event": {"event_type": "telegram_callback", "data": {"data": "/update_all"}}},
-                  {"type": "event", "event": {"event_type": "telegram_callback", "data": {"data": "/impr_si ab12"}}}])
+                  {"type": "event", "event": {"event_type": "telegram_callback", "data": {"data": "/impr_si ab12"}}},
+                  {"id": 3, "type": "result", "success": True},
+                  {"type": "event", "event": {"event_type": "telegram_text", "data": {"text": "1-3"}}}])
     cola = queue.Queue()
     e = Escucha("ws://x", "token", cola, crear_conexion=lambda url, timeout: ws)
     with pytest.raises(ConnectionError):
         e._una_conexion()
     assert ws.enviados[0] == {"type": "auth", "access_token": "token"}
-    assert [m["event_type"] for m in ws.enviados[1:]] == ["telegram_attachment", "telegram_callback"]
+    assert [m["event_type"] for m in ws.enviados[1:]] == ["telegram_attachment", "telegram_callback", "telegram_text"]
     assert cola.get_nowait() == ("archivo", adjunto)
     assert cola.get_nowait() == ("boton", {"data": "/impr_si ab12"})
+    assert cola.get_nowait() == ("texto", {"text": "1-3"})
     assert cola.empty()
 
 
@@ -235,3 +238,30 @@ def test_nextcloud_mover_sin_sobrescribir():
     with pytest.raises(YaExiste):
         nc.mover("Imprimir", "a.pdf", "Imprimir/Impresos", "2026-12-12 10.00 a.pdf")
     assert unquote(llamadas[0][2]).endswith("/Imprimir/Impresos/2026-12-12 10.00 a.pdf")
+
+
+# ---------------------------------------------------------------- Home Assistant
+def test_ha_manda_botones_en_renglones(monkeypatch):
+    from impresion import ha as modulo
+    enviados = []
+
+    class Resp:
+        ok, status_code, text = True, 200, ""
+
+        def json(self):
+            return {"service_response": [{"chat_id": 1, "message_id": 55}]}
+
+    def post(url, timeout, json, headers):
+        enviados.append((url, json))
+        return Resp()
+    monkeypatch.setattr(modulo.requests, "post", post)
+    h = modulo.Ha("http://supervisor/core", "t")
+    assert h.enviar(1, "hola", botones=[[("A", "/a"), ("B", "/b")], [("C", "/c")]]) == 55
+    url, datos = enviados[-1]
+    assert url.endswith("/api/services/telegram_bot/send_message?return_response")
+    assert datos["inline_keyboard"] == [[["A", "/a"], ["B", "/b"]], [["C", "/c"]]]
+    assert datos["disable_notification"] is True and datos["parse_mode"] == "plain_text"
+    h.editar(1, 55, "adiós", [("Cancelar", "/impr_cancelar x")])
+    url, datos = enviados[-1]
+    assert url.endswith("/api/services/telegram_bot/edit_message")
+    assert datos["inline_keyboard"] == [[["Cancelar", "/impr_cancelar x"]]] and datos["message_id"] == 55

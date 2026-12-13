@@ -1,93 +1,242 @@
-"""El servicio completo con piezas falsas: Telegram, botones, seguimiento de trabajos y Nextcloud."""
+"""El servicio completo con piezas falsas: la tarjeta de botones, el seguimiento de los trabajos y Nextcloud."""
 import json
 
 import pytest
 
-from conftest import GRUPO, HAY_PDFINFO, LALO, TEMA, archivo_tg, boton
+from conftest import GRUPO, HAY_PDFINFO, LALO, TEMA, archivo_tg, boton, texto_tg
 from impresion.config import Lugar
 from impresion.cups import ErrorCups
 from impresion.ha import ErrorHa
-from muestras import jpg, pdf, png
+from muestras import jpg, pdf
 
 pytestmark = pytest.mark.skipif(not HAY_PDFINFO, reason="falta pdfinfo (poppler-utils)")
 
 
-def imprimir_tg(mundo, datos=None, **kw):
+def mandar(mundo, datos=None, **kw):
+    """Manda un archivo al bot y devuelve el número de la tarjeta que contestó."""
     d = archivo_tg(mundo, datos if datos is not None else pdf(3), **kw)
     mundo.srv.procesar("archivo", d)
-    return d
+    return mundo.ha.ultimo()[0] if mundo.ha.visibles() else None
 
 
-# ---------------------------------------------------------------- Telegram
-def test_pdf_con_opciones(mundo):
-    d = imprimir_tg(mundo, pdf(3), nombre="Contrato final.pdf", texto="bn doble cara 2 copias")
-    t = mundo.cups.ultimo()
-    assert t["opciones"] == {"media": "na_letter_8.5x11in", "sides": "two-sided-long-edge",
-                             "print-color-mode": "monochrome"}
-    assert t["copias"] == 2 and t["titulo"] == "Contrato final"
-    assert t["datos"].startswith(b"%PDF") and t["datos"] != pdf(3)   # la copia en gris
+def apretar(mundo, numero, accion, usuario=LALO, cb="cb"):
+    mundo.srv.procesar("boton", boton(mundo.ha.comando(numero, accion), usuario=usuario, cb=cb))
+    return mundo.ha.botones_contestados[-1][1] if mundo.ha.botones_contestados else None
+
+
+def imprimir(mundo, datos=None, **kw):
+    """Manda un archivo y aprieta «Imprimir»; devuelve el número del mensaje que queda (el de la tarjeta)."""
+    numero = mandar(mundo, datos, **kw)
+    apretar(mundo, numero, "ok")
+    return numero
+
+
+def texto(mundo, numero):
+    return mundo.ha.mensaje(numero)["texto"]
+
+
+# ---------------------------------------------------------------- la tarjeta
+def test_tarjeta_de_un_pdf(mundo):
+    d = archivo_tg(mundo, pdf(3), nombre="Contrato final.pdf", texto="bn")
+    mundo.srv.procesar("archivo", d)
     numero, m = mundo.ha.ultimo()
-    assert m["texto"] == "🖨️ Imprimiendo «Contrato final» — 3 págs · blanco y negro · doble cara · 2 copias"
+    assert m["texto"] == ("📄 «Contrato final» · PDF de 3 páginas\n"
+                          "Va a salir: 3 págs · blanco y negro · una cara · papel carta")
     assert m["responder_a"] == d["id"] and m["tema"] == TEMA and not m["sonido"]
-    assert m["botones"][0][1].startswith("/impr_cancelar ")
-    assert list(mundo.carpeta.iterdir()) == []            # el archivo bajado ya se borró
+    assert mundo.ha.etiquetas(numero) == ["🎨 Color", "⚫ Blanco y negro ✓", "📄 Una cara ✓", "📑 Doble cara", "➖",
+                                          "1 copia", "➕", "Carta ✓", "Oficio", "A4", "🔢 Páginas: todas",
+                                          "✨ Calidad alta", "🖨️ Imprimir", "✖️ Cancelar"]
+    assert mundo.cups.trabajos == {}                     # nada sale hasta «Imprimir»
+    assert list(mundo.carpeta.iterdir()) == []           # el archivo bajado ya se borró
 
+
+def test_botones_cambian_la_tarjeta_y_luego_imprime(mundo):
+    numero = mandar(mundo, pdf(3), nombre="Contrato.pdf")
+    assert apretar(mundo, numero, "doble") == "Doble cara"
+    assert apretar(mundo, numero, "mas") == "2 copias"
+    assert apretar(mundo, numero, "oficio") == "Papel oficio: ponlo en la bandeja"
+    assert apretar(mundo, numero, "calidad") == "Calidad alta"
+    assert texto(mundo, numero) == ("📄 «Contrato» · PDF de 3 páginas\n"
+                                    "Va a salir: 3 págs · color · doble cara · 2 copias · papel oficio · calidad alta\n"
+                                    "En total: 6 páginas en 4 hojas\n"
+                                    "📏 Pon papel oficio en la bandeja.")
+    assert "📑 Doble cara ✓" in mundo.ha.etiquetas(numero) and "2 copias" in mundo.ha.etiquetas(numero)
+    assert mundo.cups.trabajos == {}
+    assert apretar(mundo, numero, "ok") == "Va."
+    t = mundo.cups.ultimo()
+    assert t["opciones"] == {"media": "na_oficio_8.5x13.4in", "sides": "two-sided-long-edge",
+                             "print-color-mode": "color", "print-quality": "5"}
+    assert t["copias"] == 2 and t["titulo"] == "Contrato" and t["datos"] == pdf(3)
+    assert texto(mundo, numero).startswith("🖨️ Imprimiendo «Contrato» — 3 págs · color · doble cara · 2 copias")
+    assert mundo.ha.mensaje(numero)["botones"][0][0][1].startswith("/impr_cancelar ")
     mundo.cups.ultimo()["estado"] = 9
     mundo.srv.seguir()
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"] == \
-        "✅ Impreso «Contrato final» — 3 págs · blanco y negro · doble cara · 2 copias"
-    assert mundo.ha.mensajes[(GRUPO, numero)]["botones"] == []
-    assert mundo.estado.d["trabajos"] == {}
+    assert texto(mundo, numero).startswith("✅ Impreso «Contrato» — 3 págs")
+    assert mundo.ha.mensaje(numero)["botones"] == [] and mundo.estado.d["trabajos"] == {}
+    assert mundo.estado.d["espera"] == {}
 
 
-def test_foto_sin_nombre(mundo):
-    imprimir_tg(mundo, jpg(), mime="image/jpeg")
+def test_boton_ya_marcado_no_cambia_nada(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf")
+    antes = getattr(mundo.ha, "ediciones", 0)
+    assert apretar(mundo, numero, "color") == "A color"            # ya estaba a color
+    assert apretar(mundo, numero, "menos") == "1 copia"            # no baja de 1
+    assert getattr(mundo.ha, "ediciones", 0) == antes
+
+
+def test_blanco_y_negro_se_manda_en_gris(mundo):
+    numero = mandar(mundo, pdf(3), nombre="a.pdf")
+    apretar(mundo, numero, "bn")
+    apretar(mundo, numero, "ok")
     t = mundo.cups.ultimo()
-    assert t["opciones"]["print-scaling"] == "fit" and "page-ranges" not in t["opciones"]
-    assert t["datos"].startswith(b"%PDF")               # la foto va como una hoja PDF
-    assert mundo.ha.ultimo()[1]["texto"] == "🖨️ Imprimiendo la foto — 1 hoja · color"
-    assert list(mundo.carpeta.iterdir()) == []            # ni la foto ni el PDF se quedan
+    assert t["opciones"]["print-color-mode"] == "monochrome"
+    assert t["datos"].startswith(b"%PDF") and t["datos"] != pdf(3)     # la copia en gris
 
 
-def test_rango_en_blanco_y_negro(mundo, tmp_path):
-    imprimir_tg(mundo, pdf(6), nombre="a.pdf", texto="bn págs 2-3,5")
+def test_escribir_las_paginas(mundo, tmp_path):
+    numero = mandar(mundo, pdf(6), nombre="Libro.pdf")
+    assert apretar(mundo, numero, "paginas") == "Escríbeme las páginas, por ejemplo 1-3,5"
+    assert texto(mundo, numero).endswith("✍️ Escríbeme las páginas que quieres, por ejemplo 1-3,5 (o «todas»).")
+    t = texto_tg(mundo, "págs 2 a 3 y 5")
+    mundo.ha.mensajes[(GRUPO, t["id"])] = {"texto": "págs 2 a 3 y 5", "botones": [], "borrado": False}
+    mundo.srv.procesar("texto", t)
+    assert mundo.ha.mensajes[(GRUPO, t["id"])]["borrado"]          # el chat queda solo con la tarjeta
+    assert texto(mundo, numero) == ("📄 «Libro» · PDF de 6 páginas\n"
+                                    "Va a salir: págs 2-3, 5 de 6 · color · una cara · papel carta")
+    assert "🔢 Páginas: 2-3, 5" in mundo.ha.etiquetas(numero)
+    apretar(mundo, numero, "ok")
+    assert mundo.cups.ultimo()["opciones"]["page-ranges"] == "2-3,5"
+
+
+def test_paginas_mal_escritas(mundo):
+    numero = mandar(mundo, pdf(3), nombre="a.pdf")
+    apretar(mundo, numero, "paginas")
+    mundo.srv.procesar("texto", texto_tg(mundo, "9"))
+    assert mundo.ha.ultimo()[1]["texto"] == ("Pediste la página 9 y el documento tiene 3. Escríbelas como 1-3,5, "
+                                             "o «todas».")
+    mundo.srv.procesar("texto", texto_tg(mundo, "hola"))
+    assert mundo.ha.ultimo()[1]["texto"].startswith("No entendí las páginas «hola»")
+    mundo.srv.procesar("texto", texto_tg(mundo, "1-2"))
+    assert "Va a salir: págs 1-2 de 3" in texto(mundo, numero)
+    apretar(mundo, numero, "paginas")
+    mundo.srv.procesar("texto", texto_tg(mundo, "Todas"))
+    assert "Va a salir: 3 págs" in texto(mundo, numero)
+
+
+def test_texto_sin_tarjeta_esperando_se_ignora(mundo):
+    numero = mandar(mundo, pdf(3), nombre="a.pdf")
+    mundo.srv.procesar("texto", texto_tg(mundo, "2-3"))            # no apretó «Páginas»
+    assert "Va a salir: 3 págs" in texto(mundo, numero)
+    apretar(mundo, numero, "paginas")
+    mundo.srv.procesar("texto", texto_tg(mundo, "2-3", usuario=111))   # otro usuario
+    mundo.srv.procesar("texto", texto_tg(mundo, "2-3", tema=98))       # otro tema
+    assert "Va a salir: 3 págs" in texto(mundo, numero)
+    mundo.reloj.avanzar(11 * 60)                                       # ya se le pasó
+    mundo.srv.procesar("texto", texto_tg(mundo, "2-3"))
+    assert "Va a salir: 3 págs" in texto(mundo, numero) and "✍️" not in texto(mundo, numero)
+
+
+def test_foto(mundo):
+    numero = mandar(mundo, jpg(), mime="image/jpeg", texto="2 copias")
+    assert texto(mundo, numero) == ("🖼️ la foto · JPG\nVa a salir: 1 hoja · color · 2 copias · papel carta\n"
+                                    "En total: 2 páginas en 2 hojas")
+    assert mundo.ha.etiquetas(numero) == ["🎨 Color ✓", "⚫ Blanco y negro", "➖", "2 copias", "➕", "Carta ✓",
+                                          "Oficio", "A4", "✨ Calidad alta", "🖨️ Imprimir", "✖️ Cancelar"]
+    apretar(mundo, numero, "ok")
     t = mundo.cups.ultimo()
-    assert "page-ranges" not in t["opciones"]           # el PDF en gris ya trae solo esas páginas
-    copia = tmp_path / "copia.pdf"
-    copia.write_bytes(t["datos"])
-    from impresion.archivos import paginas_pdf
-    assert paginas_pdf(str(copia)) == 3
+    assert t["opciones"]["print-scaling"] == "fit" and t["opciones"]["sides"] == "one-sided"
+    assert t["datos"].startswith(b"%PDF")                # la foto va como una hoja PDF
+    assert texto(mundo, numero) == "🖨️ Imprimiendo la foto — 1 hoja · color · 2 copias"
+    assert list(mundo.carpeta.iterdir()) == []
 
 
-def test_el_comentario_vale_solo_para_su_archivo(mundo):
-    """Mandados uno tras otro, el segundo no hereda «bn» ni las páginas del primero."""
-    imprimir_tg(mundo, pdf(5), nombre="a.pdf", texto="bn págs 2-3")
-    imprimir_tg(mundo, png(), nombre="b.png", mime="image/png")
-    imprimir_tg(mundo, pdf(1), nombre="c.pdf")
-    colores = [t["opciones"]["print-color-mode"] for t in mundo.cups.trabajos.values()]
-    assert colores == ["monochrome", "color", "color"]
-    assert [t["opciones"].get("page-ranges") for t in mundo.cups.trabajos.values()] == [None, None, None]
+def test_cancelar_la_tarjeta(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf")
+    assert apretar(mundo, numero, "no") == "No se imprime."
+    assert texto(mundo, numero) == "🚫 No imprimí «a»." and mundo.ha.mensaje(numero)["botones"] == []
+    assert mundo.estado.d["espera"] == {} and mundo.cups.trabajos == {}
 
 
-def test_solo_lalo_y_solo_el_tema(mundo):
-    imprimir_tg(mundo, usuario=111)                      # otro usuario en el tema
-    imprimir_tg(mundo, tema=98)                          # Lalo en otro tema del grupo
-    imprimir_tg(mundo, chat=LALO, tema=None)             # Lalo en su chat privado (no configurado)
-    assert mundo.cups.trabajos == {} and mundo.ha.visibles() == []
+def test_la_tarjeta_caduca(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf")
+    mundo.reloj.avanzar(25 * 3600)
+    mundo.srv.seguir()
+    assert mundo.estado.d["espera"] == {}
+    assert texto(mundo, numero).startswith("⌛ Ya no esperé más: no imprimí «a»")
 
 
-def test_chat_privado_si_esta_configurado(mundo):
-    mundo.servicio(lugares=[Lugar(LALO)])
-    imprimir_tg(mundo, chat=LALO, tema=None)
+def test_la_tarjeta_sobrevive_un_reinicio(mundo):
+    numero = mandar(mundo, pdf(4), nombre="a.pdf")
+    apretar(mundo, numero, "bn")
+    mundo.servicio()
+    mundo.srv.arrancar()
+    apretar(mundo, numero, "ok")
+    assert mundo.cups.ultimo()["opciones"]["print-color-mode"] == "monochrome"
+
+
+def test_el_boton_otra_vez_ya_no_hace_nada(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf")
+    comando = mundo.ha.comando(numero, "ok")
+    mundo.srv.procesar("boton", boton(comando))
+    mundo.srv.procesar("boton", boton(comando, cb="cb2"))
     assert len(mundo.cups.trabajos) == 1
-    assert mundo.ha.ultimo()[1]["tema"] is None
+    assert mundo.ha.botones_contestados[-1] == ("cb2", "Eso ya no está pendiente.")
+
+
+def test_boton_de_otro(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf")
+    assert apretar(mundo, numero, "ok", usuario=111) == "Este botón no es para ti."
+    assert mundo.cups.trabajos == {}
+
+
+def test_comentario_imposible(mundo):
+    numero = mandar(mundo, pdf(3), nombre="a.pdf", texto="bn pag 9")
+    assert texto(mundo, numero).endswith("⚠️ Pediste la página 9 y el documento tiene 3; dejé todas.")
+    assert "⚫ Blanco y negro ✓" in mundo.ha.etiquetas(numero)
+    numero = mandar(mundo, pdf(3), nombre="b.pdf", texto="200 copias")
+    assert texto(mundo, numero).endswith("⚠️ No usé lo que escribiste: 200 copias es demasiado (máximo 99).")
+
+
+def test_muchas_paginas_avisa(mundo):
+    numero = mandar(mundo, pdf(15), nombre="Tesis.pdf", texto="2 copias")
+    assert "⚠️ Son 30 páginas: revisa antes de imprimir." in texto(mundo, numero)
+
+
+def test_pregunta_de_la_version_anterior(mundo):
+    """Una pregunta que dejó la 0.1.0 («¿Lo imprimo?») todavía se puede contestar."""
+    d = archivo_tg(mundo, pdf(25), nombre="Tesis.pdf")
+    mundo.estado.d["espera"]["abcd1234"] = {"origen": "telegram", "chat": GRUPO, "tema": TEMA, "msg": d["id"],
+                                            "etiqueta": "«Tesis»", "msg_pregunta": 77, "creado": mundo.reloj(),
+                                            "file_id": d["file_id"], "tipo": "pdf", "texto": "bn"}
+    mundo.ha.mensajes[(GRUPO, 77)] = {"texto": "📄 «Tesis» son 25 páginas. ¿Lo imprimo?", "botones": [],
+                                      "borrado": False}
+    mundo.srv.procesar("boton", boton("/impr_si abcd1234"))
+    t = mundo.cups.ultimo()
+    assert t["opciones"]["print-color-mode"] == "monochrome"
+    assert texto(mundo, 77).startswith("🖨️ Imprimiendo «Tesis» — 25 págs")
+
+
+# ---------------------------------------------------------------- lo que no se imprime
+def test_solo_lalo_y_solo_el_lugar(mundo):
+    mandar(mundo, usuario=111)                             # otro usuario en el tema
+    mandar(mundo, tema=98)                                 # Lalo en otro tema del grupo
+    mandar(mundo, chat=LALO, tema=None)                    # Lalo en su chat privado (no configurado)
+    assert mundo.ha.visibles() == [] and mundo.estado.d["espera"] == {}
+
+
+def test_chat_privado(mundo):
+    mundo.servicio(lugares=[Lugar(LALO)])
+    numero = mandar(mundo, chat=LALO, tema=None)
+    assert mundo.ha.mensaje(numero)["tema"] is None
+    mundo.srv.procesar("boton", boton(mundo.ha.comando(numero, "ok"), chat=LALO))
+    assert len(mundo.cups.trabajos) == 1
 
 
 def test_mismo_mensaje_dos_veces(mundo):
     d = archivo_tg(mundo, pdf(1))
     mundo.srv.procesar("archivo", d)
     mundo.srv.procesar("archivo", d)
-    assert len(mundo.cups.trabajos) == 1
+    assert len(mundo.estado.d["espera"]) == 1
 
 
 @pytest.mark.parametrize("datos, nombre, mime, esperado", [
@@ -96,10 +245,10 @@ def test_mismo_mensaje_dos_veces(mundo):
     (b"%PDF-1.4\nbasura\n", "malo.pdf", "application/pdf", "no pude"),
 ])
 def test_rechazos(mundo, datos, nombre, mime, esperado):
-    imprimir_tg(mundo, datos, nombre=nombre, mime=mime)
-    assert mundo.cups.trabajos == {}
-    texto = mundo.ha.ultimo()[1]["texto"]
-    assert texto.startswith("❌ No imprimí «") and esperado in texto
+    mandar(mundo, datos, nombre=nombre, mime=mime)
+    assert mundo.estado.d["espera"] == {}
+    msg = mundo.ha.ultimo()[1]["texto"]
+    assert msg.startswith("❌ No imprimí «") and esperado in msg
 
 
 def test_muy_pesado(mundo):
@@ -107,12 +256,6 @@ def test_muy_pesado(mundo):
     d["file_size"] = 25 * 1024 * 1024
     mundo.srv.procesar("archivo", d)
     assert "pesa 25.0 MB y el máximo es 20 MB" in mundo.ha.ultimo()[1]["texto"]
-
-
-def test_paginas_que_no_existen(mundo):
-    imprimir_tg(mundo, pdf(3), nombre="a.pdf", texto="pag 5")
-    assert mundo.cups.trabajos == {}
-    assert "pediste la página 5 y el documento tiene 3" in mundo.ha.ultimo()[1]["texto"]
 
 
 def test_no_se_pudo_bajar(mundo):
@@ -123,15 +266,17 @@ def test_no_se_pudo_bajar(mundo):
 
 
 def test_impresora_desconocida_y_apagada(mundo):
+    numero = mandar(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.cola_ok = False
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
-    assert "la impresora no responde y todavía no la conozco" in mundo.ha.ultimo()[1]["texto"]
+    apretar(mundo, numero, "ok")
+    assert "la impresora no responde y todavía no la conozco" in texto(mundo, numero)
 
 
 def test_cups_no_lo_acepta(mundo):
+    numero = mandar(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.falla_enviar = ErrorCups("lp: Unsupported document-format")
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
-    assert mundo.ha.ultimo()[1]["texto"] == "❌ No imprimí «a»: la cola de impresión no lo aceptó."
+    apretar(mundo, numero, "ok")
+    assert texto(mundo, numero) == "❌ No imprimí «a»: la cola de impresión no lo aceptó."
 
 
 def test_telegram_caido_no_rompe(mundo):
@@ -141,78 +286,18 @@ def test_telegram_caido_no_rompe(mundo):
     assert mundo.cups.trabajos == {}
 
 
-# ---------------------------------------------------------------- muchas páginas y botones
-def test_muchas_paginas_pregunta_y_si(mundo):
-    imprimir_tg(mundo, pdf(15), nombre="Tesis.pdf", texto="2 copias")
-    assert mundo.cups.trabajos == {}
-    numero, m = mundo.ha.ultimo()
-    assert m["texto"] == ("📄 «Tesis» son 15 páginas × 2 copias = 30 páginas. ¿Lo imprimo? — "
-                          "15 págs · color · una cara · 2 copias")
-    assert [b[0] for b in m["botones"]] == ["🖨️ Sí, 30 págs", "No"]
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0)))
-    t = mundo.cups.ultimo()
-    assert t["copias"] == 2 and t["datos"] == pdf(15)
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"].startswith("🖨️ Imprimiendo «Tesis» — 15 págs")
-    assert mundo.estado.d["espera"] == {}
-    # el mismo botón otra vez ya no hace nada
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0), cb="cb2"))
-    assert len(mundo.cups.trabajos) == 1
-
-
-def test_muchas_paginas_no(mundo):
-    imprimir_tg(mundo, pdf(25), nombre="Tesis.pdf")
-    numero, _ = mundo.ha.ultimo()
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 1)))
-    assert mundo.cups.trabajos == {}
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"] == "🚫 No imprimí «Tesis»."
-
-
-def test_rango_dentro_del_limite_no_pregunta(mundo):
-    imprimir_tg(mundo, pdf(40), nombre="Libro.pdf", texto="páginas 3-5")
-    assert mundo.cups.ultimo()["opciones"]["page-ranges"] == "3-5"
-    assert "págs 3-5 de 40" in mundo.ha.ultimo()[1]["texto"]
-
-
-def test_boton_de_otro(mundo):
-    imprimir_tg(mundo, pdf(25), nombre="Tesis.pdf")
-    numero, _ = mundo.ha.ultimo()
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0), usuario=111))
-    assert mundo.cups.trabajos == {}
-    assert mundo.ha.botones_contestados[-1][1] == "Este botón no es para ti."
-
-
-def test_la_pregunta_caduca(mundo):
-    imprimir_tg(mundo, pdf(25), nombre="Tesis.pdf")
-    numero, _ = mundo.ha.ultimo()
-    mundo.reloj.avanzar(25 * 3600)
-    mundo.srv.seguir()
-    assert mundo.estado.d["espera"] == {}
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"].startswith("⌛ Ya no esperé más: no imprimí «Tesis»")
-
-
-def test_la_pregunta_sobrevive_un_reinicio(mundo):
-    imprimir_tg(mundo, pdf(25), nombre="Tesis.pdf")
-    numero, _ = mundo.ha.ultimo()
-    mundo.servicio()                                      # se reinicia el add-on
-    mundo.srv.arrancar()
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0)))
-    assert mundo.cups.ultimo()["datos"] == pdf(25)
-
-
 # ---------------------------------------------------------------- seguimiento
-def test_cancelar(mundo):
-    imprimir_tg(mundo, pdf(2), nombre="a.pdf")
-    numero, _ = mundo.ha.ultimo()
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0)))
+def test_cancelar_el_trabajo(mundo):
+    numero = imprimir(mundo, pdf(2), nombre="a.pdf")
+    apretar(mundo, numero, "/impr_cancelar")
     assert mundo.cups.cancelados == [1]
     mundo.srv.seguir()
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"] == "🚫 Cancelado «a»."
+    assert texto(mundo, numero) == "🚫 Cancelado «a»."
     assert mundo.estado.d["trabajos"] == {}
 
 
 def test_sin_papel_avisa_una_vez_y_luego_sale(mundo):
-    imprimir_tg(mundo, pdf(2), nombre="a.pdf")
-    primero, _ = mundo.ha.ultimo()
+    primero = imprimir(mundo, pdf(2), nombre="a.pdf")
     mundo.cups.ultimo()["estado"] = 5
     mundo.cups.razones_cola = ["media-empty-error", "marker-supply-low-warning"]
     mundo.srv.seguir()
@@ -221,8 +306,8 @@ def test_sin_papel_avisa_una_vez_y_luego_sale(mundo):
     mundo.srv.seguir()
     aviso, m = mundo.ha.ultimo()
     assert m["texto"] == "⏳ «a» está esperando: la impresora no tiene papel. Si en 30 min no sale, lo cancelo."
-    assert m["sonido"] and m["botones"][0][1].startswith("/impr_cancelar ")
-    assert mundo.ha.mensajes[(GRUPO, primero)]["borrado"]
+    assert not m["sonido"] and m["botones"][0][0][1].startswith("/impr_cancelar ")
+    assert mundo.ha.mensaje(primero)["borrado"]
     mundo.reloj.avanzar(60)
     mundo.srv.seguir()
     assert mundo.ha.ultimo()[0] == aviso                   # no repite
@@ -230,11 +315,11 @@ def test_sin_papel_avisa_una_vez_y_luego_sale(mundo):
     mundo.cups.ultimo()["estado"] = 9
     mundo.srv.seguir()
     final, m = mundo.ha.ultimo()
-    assert m["texto"].startswith("✅ Impreso «a»") and m["sonido"] and mundo.ha.mensajes[(GRUPO, aviso)]["borrado"]
+    assert m["texto"].startswith("✅ Impreso «a»") and mundo.ha.mensaje(aviso)["borrado"]
 
 
 def test_apagada_mucho_tiempo_se_cancela(mundo):
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.ultimo()["estado"] = 5
     mundo.cups.razones_cola = ["connecting-to-device"]
     for _ in range(4):
@@ -244,12 +329,12 @@ def test_apagada_mucho_tiempo_se_cancela(mundo):
     mundo.srv.seguir()
     m = mundo.ha.ultimo()[1]
     assert m["texto"] == "❌ No se imprimió «a»: la impresora no lo sacó en 30 min y lo cancelé."
-    assert m["sonido"]
+    assert not m["sonido"]
 
 
 def test_apagada_aunque_cups_no_lo_diga(mundo):
     """Con la impresora apagada, CUPS deja el trabajo «imprimiendo» sin ninguna razón: se le pregunta a ella."""
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.ultimo()["estado"] = 5
     mundo.cups.apagada = True
     mundo.srv.seguir()
@@ -264,7 +349,7 @@ def test_apagada_aunque_cups_no_lo_diga(mundo):
 
 
 def test_imprimiendo_largo_no_se_cancela(mundo):
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.ultimo()["estado"] = 5
     mundo.reloj.avanzar(45 * 60)
     mundo.srv.seguir()
@@ -272,16 +357,15 @@ def test_imprimiendo_largo_no_se_cancela(mundo):
 
 
 def test_fallo_de_conversion(mundo):
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
     t = mundo.cups.ultimo()
     t["estado"], t["razones"] = 8, ["document-format-error"]
     mundo.srv.seguir()
-    m = mundo.ha.ultimo()[1]
-    assert m["texto"] == "❌ No se imprimió «a»: no pude convertir el archivo para la impresora." and m["sonido"]
+    assert mundo.ha.ultimo()[1]["texto"] == "❌ No se imprimió «a»: no pude convertir el archivo para la impresora."
 
 
 def test_reinicio_con_trabajo_a_medias(mundo):
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
     mundo.servicio()
     mundo.srv.arrancar()
     assert mundo.estado.d["trabajos"] == {}
@@ -292,7 +376,7 @@ def test_reinicio_con_trabajo_a_medias(mundo):
 
 def test_cups_que_no_contesta(mundo):
     from impresion.ipp import ErrorIpp
-    imprimir_tg(mundo, pdf(1), nombre="a.pdf")
+    imprimir(mundo, pdf(1), nombre="a.pdf")
 
     def no_contesta(numero):
         raise ErrorIpp("Connection refused")
@@ -313,47 +397,57 @@ def test_arranque_borra_restos(mundo):
 
 
 # ---------------------------------------------------------------- simulación
-def test_simulacion_telegram(mundo):
+def test_simulacion(mundo):
     mundo.servicio(simular=True)
-    imprimir_tg(mundo, pdf(3), nombre="a.pdf", texto="bn")
+    numero = mandar(mundo, pdf(3), nombre="a.pdf", texto="bn")
+    assert texto(mundo, numero).startswith("🧪 Simulación · 📄 «a» · PDF de 3 páginas")
+    apretar(mundo, numero, "doble")
+    apretar(mundo, numero, "ok")
     assert mundo.cups.trabajos == {}
-    assert mundo.ha.ultimo()[1]["texto"] == ("🧪 Simulación: imprimiría «a» — 3 págs · blanco y negro · una cara. "
-                                             "No mandé nada a la impresora.")
-    imprimir_tg(mundo, pdf(30), nombre="b.pdf")
-    numero, m = mundo.ha.ultimo()
-    assert m["texto"].startswith("🧪 Simulación: 📄 «b» son 30 páginas")
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(numero, 0)))
-    assert mundo.cups.trabajos == {}
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"].startswith("🧪 Simulación: imprimiría «b» — 30 págs")
+    assert texto(mundo, numero) == ("🧪 Simulación: imprimiría «a» — 3 págs · blanco y negro · doble cara. "
+                                    "No mandé nada a la impresora.")
 
 
 # ---------------------------------------------------------------- Nextcloud
-def test_nextcloud_imprime_y_mueve(mundo):
+def test_nextcloud_tarjeta_e_imprime(mundo):
     mundo.servicio(con_nc=True)
     mundo.nc.poner("Contrato [bn].pdf", pdf(2))
     mundo.srv.revisar_nextcloud()
+    assert mundo.nc.nombres("Imprimir") == [] and mundo.nc.nombres("Imprimir/En espera") == ["Contrato [bn].pdf"]
+    numero, m = mundo.ha.ultimo()
+    assert m["texto"].startswith("📄 «Contrato» (de Nextcloud) · PDF de 2 páginas\nVa a salir: 2 págs · blanco y negro")
+    assert m["tema"] == TEMA and m["responder_a"] is None
+    assert mundo.cups.trabajos == {}
+    mundo.srv.revisar_nextcloud()
+    assert len(mundo.estado.d["espera"]) == 1               # no la vuelve a anunciar
+    apretar(mundo, numero, "ok")
     t = mundo.cups.ultimo()
     assert t["opciones"]["print-color-mode"] == "monochrome" and t["titulo"] == "Contrato"
-    assert mundo.nc.nombres("Imprimir") == []
+    assert mundo.nc.nombres("Imprimir/En espera") == []
     assert mundo.nc.nombres("Imprimir/Impresos") == ["2025-12-12 10.00 Contrato [bn].pdf"]
-    numero, m = mundo.ha.ultimo()
-    assert m["texto"].startswith("🖨️ Imprimiendo «Contrato» (de Nextcloud) — 2 págs · blanco y negro")
-    assert m["tema"] == TEMA and m["responder_a"] is None
     t["estado"] = 9
     mundo.srv.seguir()
-    assert mundo.ha.mensajes[(GRUPO, numero)]["texto"].startswith("✅ Impreso «Contrato» (de Nextcloud)")
+    assert texto(mundo, numero).startswith("✅ Impreso «Contrato» (de Nextcloud)")
+
+
+def test_nextcloud_cancelar_la_tarjeta(mundo):
+    mundo.servicio(con_nc=True)
+    mundo.nc.poner("Otra.pdf", pdf(3))
     mundo.srv.revisar_nextcloud()
-    assert len(mundo.cups.trabajos) == 1                  # no lo vuelve a imprimir
+    numero = mundo.ha.ultimo()[0]
+    apretar(mundo, numero, "no")
+    assert mundo.nc.nombres("Imprimir/No impresos") == ["Otra.pdf"] and mundo.nc.nombres("Imprimir/En espera") == []
+    assert texto(mundo, numero) == "🚫 No imprimí «Otra» (de Nextcloud). Lo dejé en «Imprimir/No impresos»."
 
 
 def test_nextcloud_espera_a_que_termine_de_subir(mundo):
     mundo.servicio(con_nc=True)
     mundo.nc.poner("a.pdf", pdf(1), modificado=mundo.reloj() - 5)
     mundo.srv.revisar_nextcloud()
-    assert mundo.cups.trabajos == {}
+    assert mundo.estado.d["espera"] == {}
     mundo.reloj.avanzar(20)
     mundo.srv.revisar_nextcloud()
-    assert len(mundo.cups.trabajos) == 1
+    assert len(mundo.estado.d["espera"]) == 1
 
 
 def test_nextcloud_rechaza_y_aparta(mundo):
@@ -362,32 +456,17 @@ def test_nextcloud_rechaza_y_aparta(mundo):
     mundo.nc.poner(".oculto.pdf", pdf(1))
     mundo.nc.poner("subiendo.pdf.part", pdf(1))
     mundo.srv.revisar_nextcloud()
-    assert mundo.cups.trabajos == {}
+    assert mundo.estado.d["espera"] == {}
     assert mundo.nc.nombres("Imprimir/No impresos") == ["Notas.docx"]
     assert mundo.nc.nombres("Imprimir") == [".oculto.pdf", "subiendo.pdf.part"]
     assert mundo.ha.ultimo()[1]["texto"].endswith("Lo dejé en «Imprimir/No impresos».")
-
-
-def test_nextcloud_muchas_paginas(mundo):
-    mundo.servicio(con_nc=True)
-    mundo.nc.poner("Tesis.pdf", pdf(30))
-    mundo.nc.poner("Otra.pdf", pdf(30))
-    mundo.srv.revisar_nextcloud()
-    assert mundo.nc.nombres("Imprimir/En espera") == ["Otra.pdf", "Tesis.pdf"]
-    preguntas = [(n, m) for (_, n), m in mundo.ha.mensajes.items() if "¿Lo imprimo?" in m["texto"]]
-    (n_otra, _), (n_tesis, _) = sorted(preguntas, key=lambda x: x[1]["texto"])
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(n_tesis, 0)))
-    assert mundo.cups.ultimo()["datos"] == pdf(30)
-    assert mundo.nc.nombres("Imprimir/Impresos") == ["2025-12-12 10.00 Tesis.pdf"]
-    mundo.srv.procesar("boton", boton(mundo.ha.boton(n_otra, 1), cb="cb2"))
-    assert mundo.nc.nombres("Imprimir/No impresos") == ["Otra.pdf"]
-    assert mundo.nc.nombres("Imprimir/En espera") == []
 
 
 def test_nextcloud_falla_y_aparta(mundo):
     mundo.servicio(con_nc=True)
     mundo.nc.poner("a.pdf", pdf(1))
     mundo.srv.revisar_nextcloud()
+    apretar(mundo, mundo.ha.ultimo()[0], "ok")
     t = mundo.cups.ultimo()
     t["estado"], t["razones"] = 8, ["job-aborted-by-system"]
     mundo.srv.seguir()
@@ -401,6 +480,7 @@ def test_nextcloud_mismo_nombre(mundo):
     mundo.nc.poner("2025-12-12 10.00 a.pdf", b"viejo", carpeta="Imprimir/Impresos")
     mundo.nc.poner("a.pdf", pdf(1))
     mundo.srv.revisar_nextcloud()
+    apretar(mundo, mundo.ha.ultimo()[0], "ok")
     assert mundo.nc.nombres("Imprimir/Impresos") == ["2025-12-12 10.00 a (2).pdf", "2025-12-12 10.00 a.pdf"]
 
 
@@ -419,11 +499,13 @@ def test_nextcloud_simulacion_no_mueve_ni_repite(mundo):
     mundo.nc.poner("a.pdf", pdf(1))
     mundo.srv.revisar_nextcloud()
     mundo.srv.revisar_nextcloud()
+    assert mundo.nc.movidos == [] and len(mundo.estado.d["espera"]) == 1
+    apretar(mundo, mundo.ha.ultimo()[0], "ok")
     assert mundo.nc.movidos == [] and mundo.cups.trabajos == {}
-    assert sum("🧪 Simulación: imprimiría «a» (de Nextcloud)" in t for t in mundo.ha.visibles()) == 1
+    assert "🧪 Simulación: imprimiría «a» (de Nextcloud)" in mundo.ha.ultimo()[1]["texto"]
 
 
-def test_nextcloud_sin_telegram(mundo):
+def test_nextcloud_sin_telegram_imprime_directo(mundo):
     mundo.servicio(con_nc=True, lugares=[])
     mundo.nc.poner("a.pdf", pdf(1))
     mundo.srv.revisar_nextcloud()
@@ -433,9 +515,9 @@ def test_nextcloud_sin_telegram(mundo):
 # ---------------------------------------------------------------- prueba
 def test_probar(mundo):
     mundo.servicio(con_nc=True)
-    texto = mundo.srv.probar()
-    assert "Impresora: Brother MFC-T910DW, lista." in texto
-    assert "Nextcloud: veo la carpeta «Imprimir»." in texto
+    texto_prueba = mundo.srv.probar()
+    assert "Impresora: Brother MFC-T910DW, lista." in texto_prueba
+    assert "Nextcloud: veo la carpeta «Imprimir»." in texto_prueba
     assert mundo.cups.trabajos == {}
     mundo.cups.cola_ok = False
     assert "Impresora: no responde" in mundo.srv.probar()
