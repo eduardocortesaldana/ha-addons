@@ -1,6 +1,6 @@
-"""Las opciones de impresión (color, caras, copias, páginas, papel y calidad) y lo que se entiende del texto
-que acompaña al archivo (el comentario en Telegram, o lo que va entre corchetes en el nombre en Nextcloud). Reglas
-fijas, sin IA; lo que no entiende lo ignora: la tarjeta de botones enseña cómo quedó todo antes de imprimir."""
+"""Las opciones de impresión (color, caras, copias, páginas, papel, orientación y calidad) y lo que se entiende del
+texto que acompaña al archivo (el comentario en Telegram, o lo que va entre corchetes en el nombre en Nextcloud).
+Reglas fijas, sin IA; lo que no entiende lo ignora: la tarjeta de botones enseña cómo quedó todo antes de imprimir."""
 import math
 import re
 import unicodedata
@@ -12,7 +12,14 @@ PAPELES = {   # opción -> (nombre en los avisos, tamaño IPP de la Brother)
     "a4": ("A4", "iso_a4_210x297mm"),
     "legal": ("legal", "na_legal_8.5x14in"),
 }
+MEDIDAS = {   # opción -> (ancho, alto) de la hoja vertical, en puntos (1/72 de pulgada)
+    "carta": (612.0, 792.0),
+    "oficio": (612.0, 964.8),
+    "a4": (595.28, 841.89),
+    "legal": (612.0, 1008.0),
+}
 CARAS = {"una": "one-sided", "larga": "two-sided-long-edge", "corta": "two-sided-short-edge"}
+ORIENTACIONES = ("auto", "vertical", "horizontal")
 NUMEROS = {"un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7,
            "ocho": 8, "nueve": 9, "diez": 10}
 MAX_COPIAS = 99
@@ -30,6 +37,7 @@ class Opciones:
     paginas: str = ""             # "" = todas; si no, por ejemplo "1-3,5"
     papel: str = "carta"
     calidad_alta: bool = False
+    orientacion: str = "auto"     # "auto" (CUPS gira lo acostado para llenar la hoja), "vertical" u "horizontal"
 
     def para_cups(self, es_imagen=False):
         """Opciones de `lp` (-o) sin las copias, que van aparte (-n)."""
@@ -58,6 +66,8 @@ class Opciones:
             o = replace(o, caras=base.caras)
         if o.papel not in PAPELES:
             o = replace(o, papel=base.papel)
+        if o.orientacion not in ORIENTACIONES:
+            o = replace(o, orientacion=base.orientacion)
         if not isinstance(o.copias, int) or not 1 <= o.copias <= MAX_COPIAS:
             o = replace(o, copias=1)
         return o
@@ -90,6 +100,8 @@ _DOBLE = re.compile(r"\b(?:doble cara|doble lado|doble faz|a doble cara|ambas ca
 _CORTO = re.compile(r"\b(?:borde corto|lado corto|vuelta corta|volteo corto)\b")
 _UNA = re.compile(r"\b(?:una cara|una sola cara|un lado|un solo lado|sencillo|simple|sin doble cara)\b")
 _PAPEL = re.compile(r"\b(?:papel|tamano|hojas?|en) (?:tamano )?(carta|oficio|a4|legal)\b")
+_HORIZONTAL = re.compile(r"\b(?:horizontal|horizontalmente|apaisad[oa]|landscape)\b")
+_VERTICAL = re.compile(r"\b(?:vertical|verticalmente|portrait)\b")
 _CALIDAD = re.compile(r"\b(?:calidad alta|alta calidad|mejor calidad|calidad maxima|maxima calidad)\b")
 
 
@@ -153,7 +165,23 @@ def interpretar(texto, base=None):
         cambios["papel"] = "a4"
     if _CALIDAD.search(t):
         cambios["calidad_alta"] = True
-    return replace(o, **cambios)
+    if _HORIZONTAL.search(t):
+        cambios["orientacion"] = "horizontal"
+    elif _VERTICAL.search(t):
+        cambios["orientacion"] = "vertical"
+    o = replace(o, **cambios)
+    return con_orientacion(o, o.orientacion)
+
+
+def con_orientacion(o, orientacion):
+    """Cambia la orientación. Acostada, la doble cara voltea por el lado corto de la hoja, que es como se pasan
+    las páginas de un documento horizontal; al dejar de ser horizontal regresa al lado largo."""
+    caras = o.caras
+    if orientacion == "horizontal" and caras == "larga":
+        caras = "corta"
+    elif orientacion != "horizontal" and o.orientacion == "horizontal" and caras == "corta":
+        caras = "larga"
+    return replace(o, orientacion=orientacion, caras=caras)
 
 
 def rango_escrito(texto):
@@ -188,7 +216,8 @@ def paginas_elegidas(rango, total):
 
 
 def resumen(o, paginas, total_doc=None, es_imagen=False, base=None):
-    """«3 págs · blanco y negro · doble cara · 2 copias» (el papel y la calidad solo si no son los de siempre)."""
+    """«3 págs · blanco y negro · doble cara · horizontal · 2 copias» (la orientación, el papel y la calidad solo si
+    no son los de siempre)."""
     partes = []
     if es_imagen:
         partes.append("1 hoja")
@@ -200,6 +229,8 @@ def resumen(o, paginas, total_doc=None, es_imagen=False, base=None):
     if not es_imagen or o.caras != "una":
         partes.append({"una": "una cara", "larga": "doble cara",
                        "corta": "doble cara (vuelta por el lado corto)"}[o.caras])
+    if o.orientacion != "auto":
+        partes.append(o.orientacion)
     if o.copias > 1:
         partes.append(f"{o.copias} copias")
     if base is None or o.papel != base.papel:

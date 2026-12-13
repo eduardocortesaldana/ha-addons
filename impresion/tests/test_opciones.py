@@ -1,7 +1,7 @@
 """Lo que entiende del texto que acompaña al archivo."""
 import pytest
 
-from impresion.opciones import ErrorOpciones, Opciones, interpretar, paginas_elegidas, resumen
+from impresion.opciones import ErrorOpciones, Opciones, con_orientacion, interpretar, paginas_elegidas, resumen
 
 
 @pytest.mark.parametrize("texto, esperado", [
@@ -29,6 +29,10 @@ from impresion.opciones import ErrorOpciones, Opciones, interpretar, paginas_ele
     ("tamaño carta", {"papel": "carta"}),
     ("en A4", {"papel": "a4"}),
     ("calidad alta", {"calidad_alta": True}),
+    ("horizontal", {"orientacion": "horizontal"}),
+    ("en vertical", {"orientacion": "vertical"}),
+    ("apaisada", {"orientacion": "horizontal"}),
+    ("Horizontal, doble cara", {"orientacion": "horizontal", "caras": "corta"}),
     ("bn doble cara 2 copias págs 1-4", {"color": "bn", "caras": "larga", "copias": 2, "paginas": "1-4"}),
 ])
 def test_entiende(texto, esperado):
@@ -37,6 +41,18 @@ def test_entiende(texto, esperado):
         assert getattr(o, clave) == valor, (texto, clave)
     for clave in set(Opciones.__dataclass_fields__) - set(esperado):
         assert getattr(o, clave) == getattr(Opciones(), clave), (texto, clave)
+
+
+def test_horizontal_voltea_por_el_lado_corto():
+    """Un documento acostado a doble cara se pasa como libro por el lado corto de la hoja."""
+    doble = Opciones(caras="larga")
+    assert con_orientacion(doble, "horizontal").caras == "corta"
+    assert con_orientacion(con_orientacion(doble, "horizontal"), "auto").caras == "larga"
+    assert con_orientacion(Opciones(), "horizontal").caras == "una"
+    assert con_orientacion(Opciones(caras="corta"), "vertical").caras == "corta"    # lo pidió así
+    assert interpretar("horizontal", doble).caras == "corta"                       # doble cara de siempre
+    assert Opciones.de_dict({"orientacion": "de lado"}).orientacion == "auto"
+    assert Opciones.de_dict({}).orientacion == "auto"                              # tarjetas de la 0.2
 
 
 def test_documentos_que_se_llaman_como_un_papel():
@@ -88,3 +104,6 @@ def test_resumen():
     assert resumen(interpretar("págs 1-2"), 2, 10, base=base) == "págs 1-2 de 10 · color · una cara"
     assert resumen(interpretar("papel oficio"), 1, 1, base=base) == "1 pág · color · una cara · papel oficio"
     assert resumen(Opciones(), 1, 1, es_imagen=True, base=base) == "1 hoja · color"
+    assert resumen(interpretar("horizontal 2 copias"), 1, 1, base=base) == \
+        "1 pág · color · una cara · horizontal · 2 copias"
+    assert resumen(interpretar("vertical"), 1, 1, es_imagen=True, base=base) == "1 hoja · color · vertical"

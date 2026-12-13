@@ -9,9 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         cups cups-client cups-filters ghostscript poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# websocket-client: escuchar lo que llega al bot de Telegram en Home Assistant; Pillow: pasar las fotos a una hoja PDF
+# websocket-client: escuchar lo que llega al bot de Telegram en Home Assistant; Pillow: pasar las fotos a una hoja PDF;
+# pypdf: acomodar cada página en la hoja cuando se escoge orientación vertical u horizontal
 RUN pip install --no-cache-dir requests==2.34.2 urllib3==2.8.0 websocket-client==1.9.2 tzdata==2025.2 \
-    Pillow==12.3.0
+    Pillow==12.3.0 pypdf==6.21.4
 
 # CUPS solo para el add-on; sus errores salen en el registro del add-on
 COPY cupsd.conf /etc/cups/cupsd.conf

@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.3.0
+
+- **Orientación en la tarjeta:** un botón cambia entre automática (como hasta ahora: lo acostado se gira para llenar la hoja), vertical (todo derecho, como se ve) y horizontal (todo acostado, girado a la izquierda). También se puede escribir `horizontal` o `vertical` en el comentario.
+- En horizontal, la doble cara voltea por el lado corto de la hoja, que es como se pasan las páginas de un documento acostado.
+- Ya no queda en el registro un aviso cuando Telegram no acepta dibujar la tarjeta igual que ya estaba (por ejemplo, al apretar «Páginas» dos veces).
+
 ## 0.2.1
 
 - Arreglo: los botones de la tarjeta no la cambiaban. Home Assistant contesta el número del mensaje enviado dentro de `{"chats": [...]}` y el add-on lo buscaba en otro lado, así que no sabía qué mensaje editar. Las tarjetas que llegaron con la 0.2.0 no se pueden editar: manda el archivo otra vez.

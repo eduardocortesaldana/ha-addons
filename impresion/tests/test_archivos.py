@@ -7,7 +7,7 @@ import pytest
 from conftest import HAY_PDFINFO
 from impresion import archivos
 from impresion.archivos import Rechazo
-from muestras import jpg, pdf, png
+from muestras import centro_anotacion, forma, jpg, parada, pdf, pdf_marcado, png
 
 necesita_pdfinfo = pytest.mark.skipif(not HAY_PDFINFO, reason="falta pdfinfo (poppler-utils)")
 
@@ -142,3 +142,58 @@ def test_imagen_danada(tmp_path):
     pytest.importorskip("PIL")
     with pytest.raises(Rechazo, match="imagen"):
         archivos.imagen_a_pdf(escribir(tmp_path, "a.png", png(10, 10)[:40]), str(tmp_path / "a.pdf"))
+
+
+necesita_pdftoppm = pytest.mark.skipif(not shutil.which("pdftoppm"), reason="falta pdftoppm")
+
+
+@necesita_pdftoppm
+@pytest.mark.parametrize("ancho, alto, rotar, orientacion, dibujo, marca", [
+    (792, 612, 0, "vertical", "acostado", "arriba-izq"),     # acostada, sin girar: angosta en la hoja
+    (792, 612, 0, "horizontal", "parado", "abajo-izq"),      # acostada, girada a la izquierda: llena la hoja
+    (612, 792, 0, "vertical", "parado", "arriba-izq"),       # parada, igual que siempre
+    (612, 792, 0, "horizontal", "acostado", "abajo-izq"),    # parada, girada: angosta en la hoja
+    (612, 792, 90, "vertical", "acostado", "arriba-der"),    # /Rotate 90: cuenta como se ve
+])
+def test_orientar(tmp_path, ancho, alto, rotar, orientacion, dibujo, marca):
+    pypdf = pytest.importorskip("pypdf")
+    original = escribir(tmp_path, "a.pdf", pdf_marcado(ancho, alto, paginas=2, rotar=rotar))
+    hoja = archivos.orientar(original, str(tmp_path / "b.pdf"), orientacion, (612.0, 792.0))
+    paginas = pypdf.PdfReader(hoja).pages
+    assert len(paginas) == 2
+    assert [(float(p.mediabox.width), float(p.mediabox.height), p.rotation) for p in paginas] == [(612, 792, 0)] * 2
+    f = forma(hoja, pagina=2)
+    assert f["hoja"] == (204, 264) and (parada(f), f["marca"]) == (dibujo, marca)
+
+
+@necesita_pdftoppm
+def test_orientar_en_oficio(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    hoja = archivos.orientar(escribir(tmp_path, "a.pdf", pdf_marcado()), str(tmp_path / "b.pdf"), "horizontal",
+                             (612.0, 964.8))
+    caja = pypdf.PdfReader(hoja).pages[0].mediabox
+    assert (float(caja.width), float(caja.height)) == (612.0, 964.8)
+
+
+def test_orientar_danado(tmp_path):
+    pytest.importorskip("pypdf")
+    with pytest.raises(Rechazo, match="acomodar"):
+        archivos.orientar(escribir(tmp_path, "a.pdf", pdf(1)[:200]), str(tmp_path / "b.pdf"), "vertical",
+                          (612.0, 792.0))
+
+
+@necesita_pdfinfo
+@pytest.mark.skipif(not (shutil.which("gs") and shutil.which("pdftoppm")), reason="falta ghostscript o pdftoppm")
+def test_pdf_aplanado_conserva_lo_llenado(tmp_path):
+    """Lo que solo existe como anotación (un campo llenado, un sello) queda dibujado en la página."""
+    pypdf = pytest.importorskip("pypdf")
+    original = escribir(tmp_path, "a.pdf", pdf_marcado(paginas=3, anotacion=True))
+    plano = archivos.pdf_con_ghostscript(original, str(tmp_path / "b.pdf"), "2-3", aplanar=True)
+    paginas = pypdf.PdfReader(plano).pages
+    assert len(paginas) == 2 and not any("/Annots" in p for p in paginas)
+    x, y, _ = centro_anotacion(792, 612)
+    f = forma(plano)
+    assert f["imagen"].getpixel((round(x / 3), round((612 - y) / 3))) < 220     # el cuadro gris sigue ahí
+    gris = archivos.pdf_con_ghostscript(escribir(tmp_path, "c.pdf", pdf(2)), str(tmp_path / "d.pdf"), gris=True,
+                                        aplanar=True)
+    assert colores(gris, tmp_path) <= 2

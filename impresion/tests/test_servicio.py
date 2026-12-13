@@ -1,5 +1,7 @@
 """El servicio completo con piezas falsas: la tarjeta de botones, el seguimiento de los trabajos y Nextcloud."""
 import json
+import logging
+import shutil
 
 import pytest
 
@@ -7,7 +9,7 @@ from conftest import GRUPO, HAY_PDFINFO, LALO, TEMA, archivo_tg, boton, texto_tg
 from impresion.config import Lugar
 from impresion.cups import ErrorCups
 from impresion.ha import ErrorHa
-from muestras import jpg, pdf
+from muestras import forma, jpg, jpg_marcado, parada, pdf, pdf_marcado
 
 pytestmark = pytest.mark.skipif(not HAY_PDFINFO, reason="falta pdfinfo (poppler-utils)")
 
@@ -44,7 +46,8 @@ def test_tarjeta_de_un_pdf(mundo):
                           "Va a salir: 3 págs · blanco y negro · una cara · papel carta")
     assert m["responder_a"] == d["id"] and m["tema"] == TEMA and not m["sonido"]
     assert mundo.ha.etiquetas(numero) == ["🎨 Color", "⚫ Blanco y negro ✓", "📄 Una cara ✓", "📑 Doble cara", "➖",
-                                          "1 copia", "➕", "Carta ✓", "Oficio", "A4", "🔢 Páginas: todas",
+                                          "1 copia", "➕", "Carta ✓", "Oficio", "A4", "🔄 Orientación: automática",
+                                          "🔢 Páginas: todas",
                                           "✨ Calidad alta", "🖨️ Imprimir", "✖️ Cancelar"]
     assert mundo.cups.trabajos == {}                     # nada sale hasta «Imprimir»
     assert list(mundo.carpeta.iterdir()) == []           # el archivo bajado ya se borró
@@ -141,13 +144,94 @@ def test_foto(mundo):
     assert texto(mundo, numero) == ("🖼️ la foto · JPG\nVa a salir: 1 hoja · color · 2 copias · papel carta\n"
                                     "En total: 2 páginas en 2 hojas")
     assert mundo.ha.etiquetas(numero) == ["🎨 Color ✓", "⚫ Blanco y negro", "➖", "2 copias", "➕", "Carta ✓",
-                                          "Oficio", "A4", "✨ Calidad alta", "🖨️ Imprimir", "✖️ Cancelar"]
+                                          "Oficio", "A4", "🔄 Orientación: automática", "✨ Calidad alta",
+                                          "🖨️ Imprimir", "✖️ Cancelar"]
     apretar(mundo, numero, "ok")
     t = mundo.cups.ultimo()
     assert t["opciones"]["print-scaling"] == "fit" and t["opciones"]["sides"] == "one-sided"
     assert t["datos"].startswith(b"%PDF")                # la foto va como una hoja PDF
     assert texto(mundo, numero) == "🖨️ Imprimiendo la foto — 1 hoja · color · 2 copias"
     assert list(mundo.carpeta.iterdir()) == []
+
+
+necesita_acomodar = pytest.mark.skipif(not (shutil.which("gs") and shutil.which("pdftoppm")),
+                                       reason="falta ghostscript o pdftoppm")
+
+
+def como_salio(mundo, tmp_path):
+    """La forma del último documento que le llegó a la impresora (ver muestras.forma)."""
+    ruta = tmp_path / "llego.pdf"
+    ruta.write_bytes(mundo.cups.ultimo()["datos"])
+    return forma(ruta)
+
+
+@necesita_acomodar
+def test_orientacion_en_la_tarjeta(mundo, tmp_path):
+    pytest.importorskip("pypdf")
+    numero = mandar(mundo, pdf_marcado(612, 792, paginas=2), nombre="Tabla.pdf")
+    assert apretar(mundo, numero, "orientacion") == "Orientación vertical"
+    assert "↕️ Orientación: vertical" in mundo.ha.etiquetas(numero)
+    assert texto(mundo, numero).endswith("Va a salir: 2 págs · color · una cara · vertical · papel carta")
+    assert apretar(mundo, numero, "doble") == "Doble cara"
+    assert apretar(mundo, numero, "orientacion") == "Orientación horizontal; a doble cara, vuelta por el lado corto"
+    assert {"↔️ Orientación: horizontal", "📑 Doble cara (lado corto) ✓"} <= set(mundo.ha.etiquetas(numero))
+    assert "Va a salir: 2 págs · color · doble cara (vuelta por el lado corto) · horizontal" in texto(mundo, numero)
+    apretar(mundo, numero, "ok")
+    t = mundo.cups.ultimo()
+    assert t["opciones"] == {"media": "na_letter_8.5x11in", "sides": "two-sided-short-edge",
+                             "print-color-mode": "color"}
+    f = como_salio(mundo, tmp_path)
+    assert f["hoja"] == (204, 264) and (parada(f), f["marca"]) == ("acostado", "abajo-izq")   # girada a la izquierda
+    assert texto(mundo, numero).startswith("🖨️ Imprimiendo «Tabla» — 2 págs · color · doble cara (vuelta por el "
+                                           "lado corto) · horizontal")
+    assert list(mundo.carpeta.iterdir()) == []
+
+
+@necesita_acomodar
+def test_orientacion_con_paginas_y_gris(mundo, tmp_path):
+    pytest.importorskip("pypdf")
+    numero = mandar(mundo, pdf_marcado(792, 612, paginas=4), nombre="Plano.pdf", texto="vertical bn págs 2-3")
+    assert "↕️ Orientación: vertical" in mundo.ha.etiquetas(numero)
+    apretar(mundo, numero, "ok")
+    t = mundo.cups.ultimo()
+    assert "page-ranges" not in t["opciones"] and t["opciones"]["print-color-mode"] == "monochrome"
+    ruta = tmp_path / "llego.pdf"
+    ruta.write_bytes(t["datos"])
+    from impresion.archivos import paginas_pdf
+    assert paginas_pdf(str(ruta)) == 2                               # ya solo trae esas páginas
+    f = forma(ruta)
+    assert f["hoja"] == (204, 264) and (parada(f), f["marca"]) == ("acostado", "arriba-izq")   # sin girar
+
+
+def test_vuelve_a_automatica(mundo):
+    numero = mandar(mundo, pdf(2), nombre="a.pdf", texto="doble cara horizontal")
+    assert {"↔️ Orientación: horizontal", "📑 Doble cara (lado corto) ✓"} <= set(mundo.ha.etiquetas(numero))
+    assert apretar(mundo, numero, "orientacion") == "Orientación automática"
+    assert {"🔄 Orientación: automática", "📑 Doble cara ✓"} <= set(mundo.ha.etiquetas(numero))
+    apretar(mundo, numero, "ok")
+    t = mundo.cups.ultimo()
+    assert t["datos"] == pdf(2) and t["opciones"]["sides"] == "two-sided-long-edge"   # como siempre: CUPS la acomoda
+
+
+@necesita_acomodar
+def test_foto_vertical(mundo, tmp_path):
+    pytest.importorskip("pypdf")
+    numero = mandar(mundo, jpg_marcado(1200, 900), mime="image/jpeg", texto="vertical")
+    assert texto(mundo, numero) == "🖼️ la foto · JPG\nVa a salir: 1 hoja · color · vertical · papel carta"
+    apretar(mundo, numero, "ok")
+    assert mundo.cups.ultimo()["opciones"]["print-scaling"] == "fit"
+    f = como_salio(mundo, tmp_path)
+    assert f["hoja"] == (204, 264) and (parada(f), f["marca"]) == ("acostado", "arriba-izq")   # acostada, sin girar
+    assert list(mundo.carpeta.iterdir()) == []
+
+
+def test_tarjeta_igual_no_llena_el_registro(mundo, caplog):
+    """Telegram no deja «cambiar» la tarjeta por la misma (por ejemplo, «Páginas» dos veces): no es un error."""
+    numero = mandar(mundo, pdf(3), nombre="a.pdf")
+    apretar(mundo, numero, "paginas")
+    with caplog.at_level(logging.WARNING, logger="impresion"):
+        apretar(mundo, numero, "paginas")
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_cancelar_la_tarjeta(mundo):
