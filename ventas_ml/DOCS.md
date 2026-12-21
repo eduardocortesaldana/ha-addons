@@ -33,16 +33,16 @@ La primera vez que trabaja solo toma nota de las ventas que ya había (sin avisa
 
 ### 1. La app en Mercado Libre
 
-Mercado Libre pide una «aplicación» para dejar que un programa lea tus ventas. Se crea una vez:
+Mercado Libre pide una «aplicación» para dejar que un programa lea tus ventas. Se crea una vez en el portal de desarrolladores (developers.mercadolibre.com.mx), **con la cuenta de la tienda**: la primera vez te pide **vincular** esa cuenta y luego aparece el formulario para crear la aplicación. Tiene que ser una app de Mercado Libre, no de Mercado Pago (desde el 30 de agosto de 2026 van separadas).
 
-1. Entra al portal de desarrolladores de Mercado Libre México (developers.mercadolibre.com.mx) **con la cuenta de la tienda** y crea una aplicación nueva **de Mercado Libre** (no de Mercado Pago: desde el 30 de agosto de 2026 tienen que ir separadas).
-2. Ponle un nombre (por ejemplo «Ventas casa») y una descripción corta.
-3. **URI de redirección:** una dirección `https://` tuya, por ejemplo `https://tu-dominio.com/ml`. No tiene que existir: solo sirve para que, al autorizar, el código aparezca en la barra del navegador. Pon la misma en `ml_redirect_uri`.
-4. **Permisos:** lectura, con **acceso sin conexión** (offline_access: sin esto, la autorización dura solo 6 horas), y los permisos de ventas/órdenes y envíos. Si aparece la opción **PKCE**, actívala (y deja `ml_pkce` encendido).
-5. Notificaciones: no hace falta suscribirse a ningún tema. Si el formulario exige una dirección para notificaciones, pon la misma de redirección.
-6. Copia el **App ID** a `ml_app_id` y la **clave secreta** a `ml_clave_secreta`.
-
-Los nombres de los campos del portal pueden variar un poco; lo que importa es lo de arriba.
+1. **Información básica:** nombre y nombre corto (el corto solo con letras, números y guiones), una descripción, propósito «Negocios», de 1 a 10 usuarios, uso previsto «Gestionar ventas», qué hará la app, una página pública que la presente (este repositorio sirve) y un logo PNG.
+2. **Redirect URI:** una dirección `https://` tuya, por ejemplo `https://tu-dominio.com/ml`. No tiene que existir: solo sirve para que, al autorizar, el código aparezca en la barra del navegador. Pon la misma en `ml_redirect_uri`.
+3. **Flujos OAuth:** Authorization Code y **Refresh Token** (sin Refresh Token, la autorización dura solo 6 horas). Client Credentials no hace falta.
+4. **Requiere PKCE:** actívalo y deja `ml_pkce` encendido.
+5. **Negocios:** Mercado Libre.
+6. **Permisos:** «Venta y envíos de un producto» en **Lectura**; lo demás, «Sin acceso» («Usuarios» viene fijo).
+7. **Tópicos y notificaciones:** ninguno, y la dirección de notificaciones vacía. El add-on no los usa.
+8. Acepta los términos y da **Solicitar validación**. Mercado Libre revisa la app: si la aprueba, aparece habilitada en el portal con su **App ID** (va en `ml_app_id`) y su **clave secreta** (va en `ml_clave_secreta`); si la rechaza, avisa por correo.
 
 ### 2. Nextcloud
 
