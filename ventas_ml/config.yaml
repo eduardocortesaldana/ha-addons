@@ -1,0 +1,46 @@
+name: Ventas Mercado Libre
+version: "0.1.0"
+slug: ventas_ml
+description: Avisa por Telegram cada venta nueva de Mercado Libre y deja su etiqueta en la carpeta «Imprimir» de Nextcloud, para imprimirla con un toque
+url: https://github.com/eduardocortesaldana/ha-addons/tree/main/ventas_ml
+arch:
+  - amd64
+startup: services
+boot: auto
+homeassistant_api: true
+hassio_api: true
+hassio_role: default
+options:
+  modo: simular
+  ml_app_id: ""
+  ml_clave_secreta: ""
+  ml_redirect_uri: ""
+  ml_pkce: true
+  ml_autorizacion: ""
+  telegram_chat: ""
+  sonido: true
+  nc_url: ""
+  nc_usuario: ""
+  nc_clave: ""
+  nc_huella_sha256: ""
+  nc_carpeta: Imprimir
+  etiqueta_opciones: horizontal doble cara
+  revisar_cada_min: 2
+  zona_horaria: America/Mexico_City
+schema:
+  modo: list(normal|simular|probar)
+  ml_app_id: str
+  ml_clave_secreta: password
+  ml_redirect_uri: str
+  ml_pkce: bool
+  ml_autorizacion: str?
+  telegram_chat: str?
+  sonido: bool
+  nc_url: str?
+  nc_usuario: str?
+  nc_clave: password?
+  nc_huella_sha256: str?
+  nc_carpeta: str?
+  etiqueta_opciones: str?
+  revisar_cada_min: int(1,60)
+  zona_horaria: str
