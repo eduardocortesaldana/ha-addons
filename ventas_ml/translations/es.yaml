@@ -1,0 +1,49 @@
+configuration:
+  modo:
+    name: Modo
+    description: "simular: revisa tus ventas y escribe en el registro qué avisaría y qué etiqueta dejaría, sin mandar nada. normal: trabaja. probar: manda a Telegram tus últimas ventas y cómo ve Nextcloud, y vuelve sola a simular."
+  ml_app_id:
+    name: App ID de Mercado Libre
+    description: El número de tu app en el portal de desarrolladores de Mercado Libre.
+  ml_clave_secreta:
+    name: Clave secreta de Mercado Libre
+    description: La clave secreta de esa app.
+  ml_redirect_uri:
+    name: Dirección de redirección
+    description: La misma dirección https:// que pusiste en la app (no tiene que existir).
+  ml_pkce:
+    name: PKCE
+    description: Encendido si la app tiene PKCE activado (recomendado).
+  ml_autorizacion:
+    name: Autorización (un solo uso)
+    description: Después de abrir la liga que te llega por Telegram, pega aquí la dirección completa a la que te mandó Mercado Libre y reinicia el add-on. Se vacía sola.
+  telegram_chat:
+    name: Chat de Telegram
+    description: Tu chat privado con el bot de Home Assistant (el mismo que va primero en Impresión), o chat/tema, o la liga de un tema. Vacío = solo el registro.
+  sonido:
+    name: Con sonido
+    description: Si el aviso de venta nueva y el de venta cancelada suenan. Lo demás llega sin sonido.
+  nc_url:
+    name: Nextcloud
+    description: La dirección de tu Nextcloud (por ejemplo https://nube.ejemplo.com). Vacío = sin etiquetas, solo avisos.
+  nc_usuario:
+    name: Usuario de Nextcloud
+    description: El usuario solo para este add-on (ventas).
+  nc_clave:
+    name: Contraseña de aplicación de Nextcloud
+    description: Una contraseña de aplicación de ese usuario, no su contraseña normal.
+  nc_huella_sha256:
+    name: Huella del certificado
+    description: Solo con un certificado propio (autofirmado). Con Let's Encrypt, vacía.
+  nc_carpeta:
+    name: Carpeta para imprimir
+    description: La carpeta «Imprimir» que revisa Impresión, como la ve el usuario del add-on. El add-on nunca la crea.
+  etiqueta_opciones:
+    name: Cómo llega la tarjeta
+    description: Lo que va entre corchetes en el nombre de la etiqueta para que la tarjeta de Impresión llegue ya marcada (horizontal doble cara; se puede agregar bn).
+  revisar_cada_min:
+    name: Revisar cada (min)
+    description: Cada cuántos minutos le pregunta a Mercado Libre por tus ventas.
+  zona_horaria:
+    name: Zona horaria
+    description: Para la fecha de despacho de los avisos.
