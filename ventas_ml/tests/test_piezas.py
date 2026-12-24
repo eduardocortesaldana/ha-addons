@@ -5,7 +5,7 @@ import logging
 import pytest
 from conftest import envio, escribir, orden, publicacion
 
-from ventas import piezas
+from ventas import piezas, textos
 from ventas.estado import Estado
 from ventas.mercadolibre import ErrorMl
 from ventas.servicio import PERMISO_STOCK, SIN_PIEZAS
@@ -588,3 +588,127 @@ def test_ayuda_y_comandos_del_bot(mundo):
         assert comando in mundo.tg.textos[-1]
     assert {"piezas", "receta"} <= {c["command"] for c in COMANDOS}
     assert all(len(c["description"]) <= 256 for c in COMANDOS)
+
+
+# ------------------------------------------------------------------ kits de Mercado Libre y stock compartido
+KIT_ML = "Kit Purikor: Filtro Polipropileno 5 Micras 2.5x10 + Filtro Carbón Activado 5 Micras 2.5x10"
+KIT_CORTO = textos.limpiar(KIT_ML, 70)                   # como sale en los avisos
+
+
+def renglon(texto, titulo):
+    """El renglón de esa publicación en la respuesta de /piezas, sin su número."""
+    encontrado, = [x.split(". ", 1)[1] for x in texto.split("\n") if f". {titulo} — " in x]
+    return encontrado
+
+
+def con_kit(m, pp=12, carbon=6, **otras):
+    """Las publicaciones sueltas y un kit de Mercado Libre armado con una de polipropileno y una de carbón: su
+    stock es el del producto que menos tiene."""
+    publicar(m, pp=pp, carbon=carbon, **otras)
+    m.ml.items["MLM1008"] = publicacion("MLM1008", KIT_ML, min(pp, carbon), kit=[("MLMU1001", 1), ("MLMU1007", 1)])
+
+
+def test_componentes_de_un_kit():
+    from ventas.servicio import _componentes
+    assert _componentes(publicacion("MLM1001", PP, 12)) is None
+    assert _componentes(publicacion("MLM1008", KIT_ML, 6, kit=[("MLMU1001", 1), ("MLMU1007", 2)])) == [
+        ("MLMU1001", 1), ("MLMU1007", 2)]
+    assert _componentes(publicacion("MLM1008", KIT_ML, 6, kit=[])) == []          # marcado como kit, sin su lista
+    assert _componentes({"tags": ["bundle"], "bundle": {"type": "addon", "components": []}}) is None
+    assert _componentes({"bundle": {"type": "kit", "components": [{"user_product_id": "MLMU1", "quantity": "x"},
+                                                                  {"quantity": 2}, "roto"]}}) == [("MLMU1", 1)]
+
+
+def test_un_kit_de_mercado_libre_no_suma_otra_vez_a_lo_que_ofreces(mundo):
+    con_kit(mundo, pp=12, carbon=6, kit=4, kit6=2)
+    srv = preparar(mundo)
+    escribir(mundo, srv, "/piezas polipropileno 42")
+    mundo.tg.enviados.clear()
+    srv.revisar_stock()
+    assert mundo.tg.textos == ["polipropileno: la usan 4 de tus publicaciones, que ofrecen 36.\n"
+                               "Con /piezas ves qué usa cada una y lo corriges si hace falta."]
+    escribir(mundo, srv, "/piezas carbon 34")
+    escribir(mundo, srv, "/piezas")
+    lineas = mundo.tg.textos[-1].split("\n")
+    assert lineas[:3] == ["Piezas en físico:", "• carbon: 34 (tus publicaciones ofrecen 6)",
+                          "• polipropileno: 42 (tus publicaciones ofrecen 36)"]
+    assert renglon(mundo.tg.textos[-1], KIT_CORTO) == f"{KIT_CORTO} — 1 polipropileno + 1 carbon · ofrece 6 🧩"
+    assert "🧩 Kit de Mercado Libre: su stock sale del de sus productos, así que no se suma otra vez a lo que " \
+        "ofreces." in lineas
+    assert len([x for x in lineas if x.endswith("🧩")]) == 1
+    assert not [t for t in avisos(mundo) if t.startswith("⚠️ Ofreces")]
+
+
+def test_lo_que_usa_un_kit_sale_de_sus_productos(mundo):
+    publicar(mundo, pp=12, carbon=6, kit=4)
+    mundo.ml.items["MLM1020"] = publicacion("MLM1020", "Kit Ahorro Purikor Para Purificador", 2,
+                                            kit=[("MLMU1002", 2), ("MLMU1007", 1)])
+    srv = preparar(mundo, polipropileno=42, carbon=34)
+    escribir(mundo, srv, "/piezas")
+    lineas = mundo.tg.textos[-1].split("\n")
+    assert renglon(mundo.tg.textos[-1], "Kit Ahorro Purikor Para Purificador") == \
+        "Kit Ahorro Purikor Para Purificador — 6 polipropileno + 1 carbon · ofrece 2 🧩"
+    assert lineas[1:3] == ["• carbon: 34 (tus publicaciones ofrecen 6)",
+                           "• polipropileno: 42 (tus publicaciones ofrecen 24)"]
+    numero = next(i for i, d in enumerate(mundo.estado.d["meta"]["lista_recetas"], 1) if d[0] == "MLM1020")
+    escribir(mundo, srv, f"/receta {numero} 1 carbon")   # corregida a mano, manda lo que tú digas
+    escribir(mundo, srv, "/piezas")
+    assert renglon(mundo.tg.textos[-1], "Kit Ahorro Purikor Para Purificador") == \
+        "Kit Ahorro Purikor Para Purificador — 1 carbon · ofrece 2 🧩"
+
+
+def test_kit_con_un_producto_sin_publicacion_o_sin_su_lista(mundo):
+    con_kit(mundo, pp=12, carbon=6)
+    mundo.ml.items["MLM1001"] = publicacion("MLM1001", PP, 12, status="paused")      # la pausaste tú
+    srv = preparar(mundo, polipropileno=42, carbon=34)
+    escribir(mundo, srv, "/piezas")
+    lineas = mundo.tg.textos[-1].split("\n")
+    # el polipropileno ya solo se ofrece por el kit, así que ahí sí cuenta; el carbón lo ofrece su publicación
+    assert lineas[1:3] == ["• carbon: 34 (tus publicaciones ofrecen 6)",
+                           "• polipropileno: 42 (tus publicaciones ofrecen 6)"]
+    mundo.ml.items["MLM1001"] = publicacion("MLM1001", PP, 12)
+    mundo.ml.items["MLM1008"] = publicacion("MLM1008", KIT_ML, 6, kit=[])            # kit sin su lista de productos
+    escribir(mundo, srv, "/piezas")
+    lineas = mundo.tg.textos[-1].split("\n")
+    assert lineas[1:3] == ["• carbon: 34 (tus publicaciones ofrecen 6)",
+                           "• polipropileno: 42 (tus publicaciones ofrecen 12)"]
+    assert renglon(mundo.tg.textos[-1], KIT_CORTO) == f"{KIT_CORTO} — 1 polipropileno + 1 carbon · ofrece 6 🧩"
+
+
+def test_dos_publicaciones_del_mismo_producto_ofrecen_las_mismas_piezas(mundo):
+    publicar(mundo, pp=12, kit=4)
+    mundo.ml.items["MLM1011"] = publicacion("MLM1011", PP, 12, producto="MLMU1001")  # otra condición de venta
+    srv = preparar(mundo, polipropileno=42)
+    escribir(mundo, srv, "/piezas")
+    lineas = mundo.tg.textos[-1].split("\n")
+    assert lineas[1] == "• polipropileno: 42 (tus publicaciones ofrecen 24)"
+    assert len([x for x in lineas if x.endswith("— 1 polipropileno · ofrece 12")]) == 2
+
+
+def test_la_venta_de_un_kit_llega_como_sus_productos_y_descuenta_cada_uno(mundo):
+    con_kit(mundo, pp=12, carbon=6)
+    srv = preparar(mundo, polipropileno=42, carbon=34)
+    mundo.ml.ordenes = [orden(1, envio=501, titulo=PP, item="MLM1001", kit="MLM1008", total=70.0, sku="PP-1"),
+                        orden(2, envio=501, titulo=CARBON, item="MLM1007", kit="MLM1008", total=78.0, sku="CB-1")]
+    mundo.ml.envios[501] = envio()
+    srv.ciclo()
+    venta_nueva, = [t for t in mundo.tg.textos if t.startswith("🛒")]
+    assert venta_nueva.split("\n")[:5] == [
+        "🛒 Venta nueva en Mercado Libre",
+        f"• {PP} × 1 (SKU PP-1)",
+        f"• {CARBON} × 1 (SKU CB-1)",
+        f"🧩 Van juntos, es el kit: {KIT_CORTO}",
+        "Comprador: Ana Ruiz"]
+    assert "Total: $148.00" in venta_nueva and "Ventas #1, #2" in venta_nueva
+    assert (hay(mundo), hay(mundo, "carbon")) == (41, 33)
+    assert mundo.estado.d["envios"]["501"]["piezas"] == {"polipropileno": 1, "carbon": 1}
+
+
+def test_venta_de_un_kit_que_todavia_no_se_ha_visto_entre_las_publicaciones(mundo):
+    mundo.cfg.stock_minimo = 0
+    srv = preparar(mundo)
+    mundo.ml.ordenes = [orden(1, envio=501, titulo=PP, item="MLM1001", kit="MLM1008"),
+                        orden(2, envio=501, titulo=CARBON, item="MLM1007", kit="MLM1008")]
+    mundo.ml.envios[501] = envio()
+    srv.ciclo()
+    assert "🧩 Van juntos: se vendieron como kit." in mundo.tg.textos[-1].split("\n")

@@ -20,11 +20,15 @@ TITULO = "Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x10 Blanco"
 
 
 def orden(numero, envio=None, titulo=TITULO, cantidad=1, status="paid", fecha="2026-12-21T10:00:00.000-06:00",
-          sku="PRKPP2.5X10X5-3PK", comprador=("Ana", "Ruiz"), total=159.0, item="MLM1002"):
-    """Una orden como la devuelve /orders/search."""
+          sku="PRKPP2.5X10X5-3PK", comprador=("Ana", "Ruiz"), total=159.0, item="MLM1002", kit=None):
+    """Una orden como la devuelve /orders/search. Con kit (el número de la publicación de un kit de Mercado
+    Libre), es la orden de uno de los productos de ese kit."""
+    renglon = {"item": {"id": item, "title": titulo, "seller_sku": sku}, "quantity": cantidad, "unit_price": total}
+    if kit:
+        renglon["bundle"] = {"parent_item": {"id": kit, "user_product_id": "MLMU9" + kit[3:]}, "components": None}
     return {"id": numero, "status": status, "date_created": fecha, "total_amount": total,
-            "order_items": [{"item": {"id": item, "title": titulo, "seller_sku": sku},
-                             "quantity": cantidad, "unit_price": total}],
+            "tags": ["pack_order", "paid"] + (["bundle_component"] if kit else []),
+            "order_items": [renglon],
             "buyer": {"id": 1, "nickname": "COMPRADOR1", "first_name": comprador[0], "last_name": comprador[1]},
             "shipping": {"id": envio} if envio else {}}
 
@@ -36,10 +40,18 @@ def envio(status="ready_to_ship", substatus="ready_to_print", tipo="cross_dockin
             "lead_time": {"estimated_handling_limit": {"date": limite}}}
 
 
-def publicacion(numero, titulo, cantidad, status="active", sub_status=(), variantes=None):
-    """Una publicación como la devuelve /items/…; variantes: [(id, "Blanco", cantidad), …]."""
+def publicacion(numero, titulo, cantidad, status="active", sub_status=(), variantes=None, producto=None, kit=None):
+    """Una publicación como la devuelve /items/…; variantes: [(id, "Blanco", cantidad), …]. producto: su user
+    product (si no se dice, uno propio); kit: los productos que arman un kit de Mercado Libre, [(producto, cuántos),
+    …] (con una lista vacía, un kit del que no se sabe qué lleva)."""
     item = {"id": numero, "title": titulo, "available_quantity": cantidad, "status": status,
-            "sub_status": list(sub_status), "variations": []}
+            "sub_status": list(sub_status), "variations": [], "user_product_id": producto or "MLMU" + numero[3:],
+            "tags": ["user_product_listing"]}
+    if kit is not None:
+        item["tags"].append("bundle")
+        if kit:
+            item["bundle"] = {"type": "kit", "components": [{"type": "user_product", "user_product_id": up,
+                                                              "quantity": n} for up, n in kit]}
     for vid, valor, n in variantes or []:
         item["variations"].append({"id": vid, "available_quantity": n,
                                    "attribute_combinations": [{"name": "Color", "value_name": valor}]})

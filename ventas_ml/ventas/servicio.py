@@ -100,6 +100,7 @@ class Venta:
     estados: set = field(default_factory=set)
     fecha: float = 0.0             # la orden más vieja del envío, en segundos
     items: list = field(default_factory=list)        # [(número de publicación, título, cantidad)]
+    kits: dict = field(default_factory=dict)         # kit de Mercado Libre del que salieron: publicación -> título
 
     @property
     def pagada(self):
@@ -119,6 +120,26 @@ def _comprador(o):
 def _ya_impresa(envio):
     """La etiqueta de ese envío ya se imprimió (por su subestado o porque Mercado Libre anotó cuándo)."""
     return str(envio.get("substatus") or "") in YA_IMPRESA or bool(envio.get("date_first_printed"))
+
+
+def _componentes(item):
+    """Si la publicación es un kit de Mercado Libre (su stock no es suyo: sale del de los productos que lo arman),
+    esos productos: [(user_product_id, cuántos lleva el kit)], o [] si no vienen. None si no es un kit."""
+    b = item.get("bundle")
+    if isinstance(b, dict):
+        if str(b.get("type") or "") != "kit":
+            return None
+    elif "bundle" not in (item.get("tags") or []):
+        return None
+    componentes = []
+    for c in (b.get("components") if isinstance(b, dict) else None) or []:
+        if isinstance(c, dict) and c.get("user_product_id"):
+            try:
+                n = max(int(c.get("quantity") or 1), 1)
+            except (TypeError, ValueError):
+                n = 1
+            componentes.append((str(c["user_product_id"]), n))
+    return componentes
 
 
 def agrupar(ordenes):
@@ -144,6 +165,10 @@ def agrupar(ordenes):
                                 str(item.get("seller_sku") or item.get("seller_custom_field") or "")))
             if item.get("id"):
                 v.items.append((str(item["id"]), str(item.get("title") or ""), cantidad))
+            # un kit de Mercado Libre se vende como una orden por cada producto que lo arma, con el kit aparte
+            kit = ((it.get("bundle") or {}).get("parent_item") or {}) if isinstance(it.get("bundle"), dict) else {}
+            if isinstance(kit, dict) and kit.get("id"):
+                v.kits.setdefault(str(kit["id"]), "")
         try:
             v.total += float(o.get("total_amount") or 0)
         except (TypeError, ValueError):
@@ -388,6 +413,8 @@ class Servicio:
         limite = textos.limite_despacho(envio, self.cfg.zona)
         if limite:
             reg["limite"] = limite
+        for kit in v.kits:                 # el título del kit, si ya se vio entre tus publicaciones
+            v.kits[kit] = str((self.estado.d["stock"].get(kit) or {}).get("titulo") or "")
         reg["texto"] = textos.aviso_venta(v, limite, "")
         reg["resumen"] = textos.resumen_venta(v)
         texto, botones = self._tarjeta(v.clave, reg)
@@ -561,9 +588,11 @@ class Servicio:
     # ------------------------------------------------------------------ el stock de las publicaciones
     def _leer_stock(self):
         """Cómo está el stock de tus publicaciones activas y de las que Mercado Libre pausó por agotarse:
-        {clave: {"titulo", "cantidad", "nivel", "pausada", "item", "titulo_item", "titulo_completo"}}. La clave es
-        la publicación o, si tiene variantes, publicación:variante (su publicación va en "item"). Una pausada a
-        mano no cuenta: no es cosa de stock. Por una finalizada no se vuelve a preguntar hasta el día siguiente."""
+        {clave: {"titulo", "cantidad", "nivel", "pausada", "item", "titulo_item", "titulo_completo", "producto",
+        "kit"}}. La clave es la publicación o, si tiene variantes, publicación:variante (su publicación va en
+        "item"). "producto" es su user product y "kit", si es un kit de Mercado Libre, los productos que lo arman.
+        Una pausada a mano no cuenta: no es cosa de stock. Por una finalizada no se vuelve a preguntar hasta el día
+        siguiente."""
         vendedor, minimo, actual, ahora = self._vendedor(), self.cfg.stock_minimo, {}, self.reloj()
         ids = self.ml.publicaciones(vendedor)
         cerradas = self.meta.get("stock_cerradas")
@@ -581,6 +610,7 @@ class Servicio:
             if como != "active" and not agotada:
                 continue
             variantes = [x for x in item.get("variations") or [] if isinstance(x, dict) and x.get("id")]
+            kit = _componentes(item)
             if variantes:
                 partes = [(f"{item_id}:{x['id']}", x, x.get("available_quantity")) for x in variantes]
             else:
@@ -594,7 +624,9 @@ class Servicio:
                 actual[clave] = {"titulo": textos.nombre_publicacion(item, variante), "cantidad": n,
                                  "nivel": nivel, "pausada": agotada, "item": item_id,
                                  "titulo_item": textos.nombre_publicacion(item),
-                                 "titulo_completo": textos.limpiar(item.get("title"), 200)}
+                                 "titulo_completo": textos.limpiar(item.get("title"), 200),
+                                 "producto": str((variante or {}).get("user_product_id")
+                                                 or item.get("user_product_id") or ""), "kit": kit}
         self.meta["stock_cerradas"] = cerradas
         return actual
 
@@ -769,18 +801,42 @@ class Servicio:
 
     def _por_publicacion(self, actual):
         """De lo que se leyó del stock, por publicación: {número: {"titulo", "completo", "ofrece", "receta",
-        "corregida", "alcanza"}}, y cuántas piezas de cada tipo ofrecen entre todas."""
-        pubs, ofrecidas = {}, {}
+        "corregida", "alcanza", "kit"}}, y cuántas piezas de cada tipo ofrecen entre todas.
+
+        En Mercado Libre el stock es del producto, no de la publicación, así que no se cuenta dos veces lo mismo:
+        dos publicaciones del mismo producto (dos condiciones de venta) ofrecen las mismas piezas, y un kit de
+        Mercado Libre no tiene stock propio: el suyo sale del de los productos que lo arman. Si todos esos
+        productos tienen su publicación, lo que usa el kit es lo que usan ellas."""
+        pubs, ofrecidas, de_producto = {}, {}, {}
         for p in actual.values():
             d = pubs.setdefault(p["item"], {"titulo": p["titulo_item"], "completo": p["titulo_completo"],
-                                            "ofrece": 0})
+                                            "ofrece": 0, "repetidas": 0, "kit": p.get("kit")})
             d["ofrece"] += p["cantidad"]
-        for item_id, d in pubs.items():
-            d["receta"] = self._receta(item_id, d["completo"])
+            if p.get("producto") and p.get("kit") is None:
+                if de_producto.setdefault(p["producto"], p["item"]) != p["item"]:
+                    d["repetidas"] += p["cantidad"]      # ya las ofrece otra publicación del mismo producto
+        sueltas = [i for i, d in pubs.items() if d["kit"] is None]
+        for item_id in sueltas + [i for i in pubs if i not in sueltas]:
+            d = pubs[item_id]
             d["corregida"] = isinstance(self.estado.d["recetas"].get(item_id), dict)
+            partes = [(pubs[de_producto[up]]["receta"], n) for up, n in d["kit"] or [] if up in de_producto]
+            if d["kit"] and len(partes) == len(d["kit"]) and not d["corregida"]:
+                d["receta"] = {}
+                for receta, n in partes:
+                    for clave, m in receta.items():
+                        d["receta"][clave] = d["receta"].get(clave, 0) + m * n
+            else:
+                d["receta"] = self._receta(item_id, d["completo"])
             d["alcanza"] = inventario.alcanza(d["receta"], self.piezas)
+            if d["kit"] is None:
+                ya = set()
+            elif d["kit"]:                 # las piezas que ya ofrecen las publicaciones de sus productos
+                ya = {clave for receta, _ in partes for clave in receta}
+            else:                          # no se sabe qué productos lo arman: las que ya ofrece alguna otra
+                ya = {clave for i in sueltas for clave in pubs[i]["receta"]}
             for clave, n in d["receta"].items():
-                ofrecidas[clave] = ofrecidas.get(clave, 0) + d["ofrece"] * n
+                if clave not in ya:
+                    ofrecidas[clave] = ofrecidas.get(clave, 0) + (d["ofrece"] - d["repetidas"]) * n
         return pubs, ofrecidas
 
     def _avisar_piezas(self, actual):
@@ -859,7 +915,8 @@ class Servicio:
                                       for item_id, d in orden[:inventario.MAX_LISTA]]
         self.estado.guardar()
         filas = [(d["titulo"], d["ofrece"], d["receta"], d["alcanza"], d["corregida"],
-                  inventario.sin_reconocer(d["completo"], list(self.piezas))) for _, d in orden]
+                  inventario.sin_reconocer(d["completo"], list(self.piezas)), d["kit"] is not None)
+                 for _, d in orden]
         return inventario.resumen(self.piezas, filas, ofrecidas, self.cfg.pieza_minima)
 
     def _cambiar_pieza(self, pedido):
