@@ -146,6 +146,9 @@ def _numero(v):
 
 def aviso_venta(v, limite, nota):
     lineas = ["🛒 Venta nueva en Mercado Libre"] + _productos(v)
+    for titulo in getattr(v, "kits", {}).values():      # un kit de Mercado Libre llega como sus productos sueltos
+        lineas.append(f"🧩 Van juntos, es el kit: {limpiar(titulo, 90)}" if titulo else "🧩 Van juntos: se vendieron "
+                      "como kit.")
     if v.comprador:
         lineas.append(f"Comprador: {limpiar(v.comprador, 60)}")
     if v.total:

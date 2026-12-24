@@ -210,9 +210,9 @@ def quedan(p):
 
 
 def resumen(piezas, publicaciones, ofrecidas, minima, sin_ver=""):
-    """La respuesta de /piezas. publicaciones: [(título, ofrece, receta, alcanza, corregida, sin reconocer)] ya en
-    el orden en que se numeran, o None si no se pudieron ver (sin_ver dice por qué); ofrecidas: {pieza: cuántas
-    ofrecen entre todas}."""
+    """La respuesta de /piezas. publicaciones: [(título, ofrece, receta, alcanza, corregida, sin reconocer, si es
+    un kit de Mercado Libre)] ya en el orden en que se numeran, o None si no se pudieron ver (sin_ver dice por
+    qué); ofrecidas: {pieza: cuántas ofrecen entre todas}."""
     lineas = ["Piezas en físico:"]
     for clave in sorted(piezas):
         p = piezas[clave]
@@ -225,19 +225,21 @@ def resumen(piezas, publicaciones, ofrecidas, minima, sin_ver=""):
         lineas.append(linea)
     if minima:
         lineas.append(f"Te aviso cuando de una queden {minima} o menos.")
-    duda = False
+    duda = kits = False
     if publicaciones is None:
         lineas += ["", sin_ver or "No pude ver tus publicaciones ahora; intenta en un rato."]
     elif publicaciones:
         lineas += ["", "Qué usa cada publicación:"]
-        for i, (titulo, ofrece, receta, para, corregida, sin) in enumerate(publicaciones[:MAX_LISTA], 1):
+        for i, (titulo, ofrece, receta, para, corregida, sin, kit) in enumerate(publicaciones[:MAX_LISTA], 1):
             if receta:
                 que = dicha(receta, piezas)
-                if sin and not corregida:
+                if sin and not corregida and not kit:
                     que, duda = que + " ❓", True
             else:
                 que = "no descuenta piezas" if corregida else "no sé qué usa"
             linea = f"{i}. {titulo} — {que} · ofrece {ofrece}"
+            if kit:
+                linea, kits = linea + " 🧩", True
             if para is not None and para < ofrece:
                 linea += f", alcanza para {para} ⚠️"
             lineas.append(linea)
@@ -245,6 +247,9 @@ def resumen(piezas, publicaciones, ofrecidas, minima, sin_ver=""):
             lineas.append(f"… y {len(publicaciones) - MAX_LISTA} publicaciones más, que no caben aquí.")
     if duda:
         lineas += ["", "❓ No reconocí una parte de su título: revisa que no le falte una pieza."]
+    if kits:
+        lineas += ["", "🧩 Kit de Mercado Libre: su stock sale del de sus productos, así que no se suma otra vez a lo "
+                       "que ofreces."]
     lineas += ["", "Cambiar lo que tienes: /piezas polipropileno 40 (o +50 cuando llegue mercancía, -2 si vendes por "
                    "fuera).", "Corregir una publicación: /receta 3 2 polipropileno + 1 carbon (o /receta 3 nada)."]
     return "\n".join(lineas)

@@ -165,3 +165,21 @@ def test_nombre_de_la_publicacion():
     assert textos.renglon_stock({"nivel": "agotado", "cantidad": 0, "titulo": "A"}) == "• agotada — A"
     assert textos.renglon_stock({"nivel": "bajo", "cantidad": 4, "titulo": "A"}) == "• 4 — A"
 
+
+
+def test_aviso_de_una_venta_de_kit():
+    from ventas.servicio import agrupar
+    renglon = {"item": {"id": "MLM1001", "title": "Filtro Polipropileno"}, "quantity": 1,
+               "bundle": {"parent_item": {"id": "MLM1008", "user_product_id": "MLMU91008"}, "components": None}}
+    otro = {"item": {"id": "MLM1007", "title": "Filtro Carbón"}, "quantity": 1,
+            "bundle": {"parent_item": {"id": "MLM1008"}}}
+    suelto = {"item": {"id": "MLM1003", "title": "Sal"}, "quantity": 1, "bundle": None}
+    v, = agrupar([{"id": 1, "status": "paid", "shipping": {"id": 501}, "order_items": [renglon]},
+                  {"id": 2, "status": "paid", "shipping": {"id": 501}, "order_items": [otro]},
+                  {"id": 3, "status": "paid", "shipping": {"id": 501}, "order_items": [suelto]}]).values()
+    assert v.kits == {"MLM1008": ""} and [i for i, _, _ in v.items] == ["MLM1001", "MLM1007", "MLM1003"]
+    assert textos.aviso_venta(v, "", "").split("\n") == [
+        "🛒 Venta nueva en Mercado Libre", "• Filtro Polipropileno × 1", "• Filtro Carbón × 1", "• Sal × 1",
+        "🧩 Van juntos: se vendieron como kit.", "Ventas #1, #2, #3"]
+    v.kits["MLM1008"] = "Kit Polipropileno + Carbón"
+    assert "🧩 Van juntos, es el kit: Kit Polipropileno + Carbón" in textos.aviso_venta(v, "", "")

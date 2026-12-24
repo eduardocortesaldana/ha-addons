@@ -119,6 +119,8 @@ Qué usa cada publicación:
 - «alcanza para N ⚠️» sale cuando una publicación ofrece más ventas de las que cubren tus piezas.
 - ❓ es que no reconoció una parte del título (arriba, «PP»): revisa que no le falte una pieza. «no sé qué usa» es que el título no nombra ninguna de tus piezas.
 - Para corregir una, usa su número de la lista: `/receta 6 1 polipropileno + 1 carbon`. Con `/receta 6 nada` esa publicación no descuenta piezas, y con `/receta 6 auto` vuelve a lo que diga su título.
+- 🧩 es un **kit de Mercado Libre** (los que armas con «Vender en kit» a partir de otras publicaciones). No tiene stock propio: Mercado Libre lo calcula del de sus productos, así que sus piezas no se suman otra vez a lo que ofreces, y lo que usa sale de las publicaciones de esos productos. Cuando se vende, Mercado Libre manda la venta como sus productos sueltos; el aviso dice de qué kit son y cada uno descuenta sus piezas.
+- Dos publicaciones del mismo producto (dos condiciones de venta) comparten stock en Mercado Libre: sus piezas se cuentan una sola vez.
 
 **Lo que hace solo:**
 

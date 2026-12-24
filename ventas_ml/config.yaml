@@ -1,5 +1,5 @@
 name: Ventas Mercado Libre
-version: "0.4.0"
+version: "0.4.1"
 slug: ventas_ml
 description: Avisa por su propio bot de Telegram cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta; recuerda lo que hay que despachar, avisa del stock bajo y lleva la cuenta de tus piezas en físico
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/ventas_ml

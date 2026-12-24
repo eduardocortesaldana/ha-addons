@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.4.1
+
+- **Kits de Mercado Libre** (los que armas con «Vender en kit»): un kit no tiene stock propio, Mercado Libre lo calcula del de sus productos. Sus piezas ya no se suman otra vez a lo que ofreces, y lo que usa sale de las publicaciones de sus productos. En `/piezas` salen marcados con 🧩.
+- La venta de un kit llega como sus productos sueltos (así la manda Mercado Libre): el aviso ahora dice de qué kit son. Cada producto descuenta sus piezas, como antes.
+- Dos publicaciones del mismo producto (dos condiciones de venta) comparten stock en Mercado Libre: sus piezas se cuentan una sola vez.
+
 ## 0.4.0
 
 - **Piezas en físico:** para las piezas que comparten varias publicaciones (el filtro suelto, el kit de 3, el kit de 6). Le dices al bot cuántas tienes (`/piezas polipropileno 40`) y con cada venta descuenta las que usa esa publicación; si la venta se cancela antes de salir, las regresa. Lo que usa cada publicación sale de su título («Kit 3 Filtros Polipropileno» usa 3) y se corrige con `/receta`.
