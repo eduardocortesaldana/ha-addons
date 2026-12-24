@@ -4,8 +4,8 @@ del Supervisor, para que un reinicio no las repita.
 
 Mientras corre, todo lo atiende este hilo: lo que llega al bot de Telegram (botones y comandos) y los avisos de
 Impresión (eventos de Home Assistant) pasan por una sola cola; entre uno y otro da la vuelta por tus ventas cada
-`revisar_cada_min` y ve si toca el recordatorio de despacho o revisar el stock. Así nada cambia el estado al mismo
-tiempo."""
+`revisar_cada_min` y ve si toca el recordatorio de despacho o revisar el stock (el de tus publicaciones y el de
+las piezas en físico). Así nada cambia el estado al mismo tiempo."""
 import json
 import logging
 import os
@@ -88,12 +88,17 @@ def armar(o):
         minimo = int(o.get("stock_minimo", 5) or 0)
     except (TypeError, ValueError) as e:
         raise ErrorConfig("stock_minimo es un número de piezas (0 para no avisar del stock)") from e
+    try:
+        pieza_minima = int(o.get("pieza_minima", 10) or 0)
+    except (TypeError, ValueError) as e:
+        raise ErrorConfig("pieza_minima es un número de piezas (0 para no avisar de las piezas en físico)") from e
     return Config(app_id=app_id, clave_secreta=clave, redirect_uri=redirect, pkce=bool(o.get("ml_pkce", True)),
                   telegram_token=token, lugar=lugar, sonido=bool(o.get("sonido", True)), nextcloud=nextcloud,
                   nc_carpeta=carpeta,
                   etiqueta_opciones=opciones_impresion(o.get("etiqueta_opciones") or ""),
                   revisar_cada_min=min(max(cada, 1), 60), recordatorio_hora=hora,
-                  stock_minimo=min(max(minimo, 0), 1000), zona=zona)
+                  stock_minimo=min(max(minimo, 0), 1000), pieza_minima=min(max(pieza_minima, 0), 100000),
+                  zona=zona)
 
 
 def leer_opciones():
@@ -130,7 +135,7 @@ def salida_limpia():
     signal.signal(signal.SIGTERM, detener)
 
 
-def describir(cfg):
+def describir(cfg, piezas=0):
     log.info("Telegram: %s.", f"chat {cfg.lugar}" if cfg.lugar else "sin chat (los avisos solo quedan en el registro)")
     if cfg.nextcloud:
         log.info("Etiquetas: con el botón «Imprimir», a la carpeta «%s» de Nextcloud con [%s].", cfg.nc_carpeta,
@@ -142,6 +147,11 @@ def describir(cfg):
              f"a las {cfg.recordatorio_hora}" if cfg.recordatorio_hora else "apagado")
     log.info("Aviso de stock: %s.", f"cuando a una publicación le queden {cfg.stock_minimo} piezas o menos"
              if cfg.stock_minimo else "apagado")
+    if piezas:
+        log.info("Piezas en físico: llevo la cuenta de %d (aviso %s).", piezas,
+                 f"cuando de una queden {cfg.pieza_minima} o menos" if cfg.pieza_minima else "apagado")
+    else:
+        log.info("Piezas en físico: ninguna todavía (se dan de alta con /piezas en el bot).")
 
 
 def main():
@@ -162,7 +172,7 @@ def main():
     ml = MercadoLibre(cfg.app_id, cfg.clave_secreta, cfg.redirect_uri, est.d["ml"], est.guardar)
     srv = Servicio(cfg, est, ml, nc, tg, simular=simular)
     log.info("Add-on Ventas Mercado Libre %s. Modo: %s.", __version__, modo)
-    describir(cfg)
+    describir(cfg, len(est.d["piezas"]))
     tg.preparar()
 
     cambios = {}

@@ -10,6 +10,8 @@ _SECCIONES = {
     "envios": dict,        # envío -> lo que ya se hizo: aviso, etiqueta, cancelación
     "envios_sim": dict,    # lo mismo en modo simular, aparte para que la simulación no tape ventas reales
     "stock": dict,         # publicación (o variante) -> cómo iba su stock: nivel, cantidad, título
+    "piezas": dict,        # pieza en físico -> nombre, cantidad, mínimo, cómo anda
+    "recetas": dict,       # publicación -> qué piezas usa, cuando se corrigió a mano con /receta
     "pendientes": list,    # avisos que no se pudieron mandar
     "meta": dict,          # inicio, avisos diarios ya enviados, fallas en curso
 }

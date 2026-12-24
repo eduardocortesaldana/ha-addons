@@ -21,7 +21,7 @@ log = logging.getLogger("ventas")
 API = "https://api.mercadolibre.com"
 MARGEN_RENOVAR = 600            # se renueva si al token de acceso le quedan menos de 10 minutos
 MAX_ETIQUETA = 20 * 1024 * 1024  # lo más que acepta el add-on Impresión
-ID_PUBLICACION = re.compile(r"^[A-Z]{2,4}\d{4,20}$")   # MLM3855757301
+ID_PUBLICACION = re.compile(r"^[A-Z]{2,4}\d{4,20}$")   # MLM1234567890
 
 
 class ErrorMl(RuntimeError):

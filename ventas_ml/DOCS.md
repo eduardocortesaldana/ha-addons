@@ -2,7 +2,7 @@
 
 Te avisa cada venta nueva de Mercado Libre por su propio bot de Telegram («Ventas ML»), con un botón **🖨️ Imprimir etiqueta**. Al apretarlo, el add-on baja la etiqueta de Mercado Libre y la deja en la carpeta «Imprimir» de Nextcloud. Ahí el add-on **Impresión** la imprime sin mandarte su tarjeta, y en el mismo mensaje del bot ves cómo va: imprimiendo, impresa o si a la impresora le falta papel.
 
-Además, cada mañana te recuerda qué paquetes tienes que despachar ese día y te avisa cuando a una publicación le queda poco stock.
+Además, cada mañana te recuerda qué paquetes tienes que despachar ese día y te avisa cuando a una publicación le queda poco stock. Y si varias publicaciones salen de las mismas piezas (el filtro suelto, el kit de 3 y el kit de 6), lleva la cuenta de las piezas que tienes en físico.
 
 El add-on no expone nada: no abre puertos ni tiene página. Cada 2 minutos le pregunta a Mercado Libre por tus ventas recientes (no usa notificaciones de Mercado Libre, que necesitarían una dirección pública). A Telegram también le pregunta qué apretaste, y escucha a Impresión por Home Assistant.
 
@@ -82,11 +82,68 @@ Después de cada venta, y además cada hora, el add-on revisa cuántas piezas le
 
 Para esto la app de Mercado Libre necesita un permiso más: **«Publicación y sincronización» en Lectura** (ver «La app en Mercado Libre»). Sin él, el bot te lo dice una vez y todo lo demás sigue funcionando. Con `stock_minimo` en 0, no revisa el stock.
 
+### Las piezas en físico
+
+Mercado Libre lleva el stock de cada publicación por separado, aunque salgan del mismo anaquel: si vendes un kit de 6 filtros, a la publicación del filtro suelto no le descuenta nada. El add-on puede llevar esa cuenta por **pieza** y avisarte cuando tus publicaciones ofrecen más de lo que tienes. **Solo avisa:** no cambia el stock de tus publicaciones.
+
+**Para empezar**, dile al bot cuántas tienes de cada pieza:
+
+```
+/piezas polipropileno 40
+/piezas carbon 20
+/piezas sal 16
+```
+
+- El nombre de la pieza es la palabra con la que sale en el título de tus publicaciones (sin importar mayúsculas, acentos ni plurales). De ahí sale qué usa cada publicación, su **receta**: «Kit 3 Filtros Polipropileno» usa 3 de polipropileno; «Filtro Polipropileno + Filtro Carbón Activado» usa 1 de cada una; un título sin «kit 3», «pack de 6» o «3 piezas» usa 1. Las medidas (10 pulgadas, 5 micras, 2.5x10, 20 kg) no cuentan como cantidad.
+- Al dar de alta una pieza, el bot te dice cuántas publicaciones la usan. Si dice que ninguna, el nombre no salió en los títulos.
+- Di las que tienes **para vender**: sin contar las de ventas que ya te avisó y todavía no despachas.
+
+Con `/piezas` ves la cuenta y qué entendió de cada publicación:
+
+```
+Piezas en físico:
+• carbon: 20 (tus publicaciones ofrecen 21 ⚠️)
+• polipropileno: 40 (tus publicaciones ofrecen 59 ⚠️)
+Te aviso cuando de una queden 10 o menos.
+
+Qué usa cada publicación:
+1. Filtro Carbón Activado Block 2.5x10 — 1 carbon · ofrece 6
+2. Filtro Polipropileno 5 Micras 2.5x10 — 1 polipropileno · ofrece 20
+3. Kit 3 Filtros Carbón Activado Block — 3 carbon · ofrece 3
+4. Kit 3 Filtros Polipropileno 5 Micras — 3 polipropileno · ofrece 7
+5. Kit 6 Filtros Polipropileno 5 Micras — 6 polipropileno · ofrece 3
+6. Kit Filtro PP + Carbón Activado — 1 carbon ❓ · ofrece 6
+```
+
+- «Tus publicaciones ofrecen» suma lo que le queda a cada publicación por lo que usa (7 kits de 3 son 21 piezas). Con ⚠️, ofrecen más de lo que tienes.
+- «alcanza para N ⚠️» sale cuando una publicación ofrece más ventas de las que cubren tus piezas.
+- ❓ es que no reconoció una parte del título (arriba, «PP»): revisa que no le falte una pieza. «no sé qué usa» es que el título no nombra ninguna de tus piezas.
+- Para corregir una, usa su número de la lista: `/receta 6 1 polipropileno + 1 carbon`. Con `/receta 6 nada` esa publicación no descuenta piezas, y con `/receta 6 auto` vuelve a lo que diga su título.
+
+**Lo que hace solo:**
+
+- Con cada venta nueva descuenta sus piezas. Si la venta se cancela y el paquete no había salido, las regresa (el aviso de la cancelación lo dice). Si ya había salido, no: súmalas tú cuando vuelva.
+- `📦 Quedan 10 de polipropileno en físico.` cuando una pieza baja a `pieza_minima` (como viene, 10), y `📦 Ya no queda…` cuando se acaba.
+- `⛔ Ya no alcanza para: Kit 6 Filtros…` cuando una publicación sigue a la venta en Mercado Libre y ya no tienes piezas para surtir ni una: bájale el stock o páusala.
+- `⚠️ Ofreces más polipropileno del que tienes: 59 en tus publicaciones y 40 en físico.` cuando pasa (por ejemplo, si le subes el stock a una publicación).
+- Cada aviso llega una vez, hasta que se arregla y vuelve a pasar. Llegan sin sonido.
+
+**Para mantener la cuenta:**
+
+- `/piezas polipropileno +50` cuando llega mercancía; `/piezas polipropileno -2` si vendes por fuera de Mercado Libre, regalas una o sale defectuosa.
+- `/piezas polipropileno 38` para poner el número que contaste.
+- `/piezas polipropileno min 15` para que esa pieza avise con otro número (`min 0`: sin aviso para esa pieza).
+- `/piezas polipropileno borrar` para dejar de llevarla.
+
+No descuenta las ventas de antes de dar de alta la pieza, ni las devoluciones (súmalas a mano). En `simular` no descuenta ni avisa. Para ver tus publicaciones usa el mismo permiso que el aviso de stock; sin él, la cuenta sigue bajando con cada venta, pero no puede compararla con lo que ofreces.
+
 ### Comandos del bot
 
 - `/ultimas`: tus últimas 5 ventas, cómo va cada etiqueta y su fecha de despacho.
 - `/despachos`: los paquetes que tienes por despachar.
 - `/stock`: cuántas piezas le quedan a cada publicación.
+- `/piezas`: las piezas que tienes en físico y qué usa cada publicación. Con algo después cambia la cuenta: `/piezas polipropileno 40`, `+50`, `-2`, `min 15`, `borrar`.
+- `/receta`: corrige qué piezas usa una publicación, con su número de `/piezas`.
 - `/autorizar`: una liga para autorizar otra vez la app en Mercado Libre (por ejemplo, después de cambiarle permisos). Mientras no la uses, el add-on sigue con la autorización de ahora.
 - `/ayuda`: qué hace el bot.
 
@@ -103,7 +160,7 @@ Mercado Libre pide una «aplicación» para dejar que un programa lea tus ventas
 3. **Flujos OAuth:** Authorization Code y **Refresh Token** (sin Refresh Token, la autorización dura solo 6 horas). Client Credentials no hace falta.
 4. **Requiere PKCE:** actívalo y deja `ml_pkce` encendido.
 5. **Negocios:** Mercado Libre.
-6. **Permisos:** «Venta y envíos de un producto» en **Lectura** y, para los avisos de stock, «Publicación y sincronización» en **Lectura**; lo demás, «Sin acceso» («Usuarios» viene fijo). Si agregas el de publicaciones después, entra a «Editar» en tu app, cámbialo y guarda; si el bot sigue sin ver tu stock, mándale `/autorizar`.
+6. **Permisos:** «Venta y envíos de un producto» en **Lectura** y, para los avisos de stock y las piezas en físico, «Publicación y sincronización» en **Lectura**; lo demás, «Sin acceso» («Usuarios» viene fijo). Si agregas el de publicaciones después, entra a «Editar» en tu app, cámbialo y guarda; si el bot sigue sin ver tu stock, mándale `/autorizar`.
 7. **Tópicos y notificaciones:** ninguno, y la dirección de notificaciones vacía. El add-on no los usa.
 8. Acepta los términos y da **Solicitar validación**. Mercado Libre revisa la app: si la aprueba, aparece habilitada en el portal con su **App ID** (va en `ml_app_id`) y su **clave secreta** (va en `ml_clave_secreta`); si la rechaza, avisa por correo.
 
@@ -162,6 +219,7 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 | `revisar_cada_min` | Cada cuántos minutos le pregunta a Mercado Libre. |
 | `recordatorio_hora` | A qué hora llega el recordatorio de despacho (`08:00`). Vacío = sin recordatorio. |
 | `stock_minimo` | Avisa cuando a una publicación le quedan estas piezas o menos (`5`). `0` = sin avisos de stock. |
+| `pieza_minima` | Para las piezas en físico (las das de alta con `/piezas`): avisa cuando de una te quedan estas o menos (`10`). `0` = sin ese aviso. Cada pieza puede tener su propio número. |
 | `zona_horaria` | Para la fecha de despacho, la hora del recordatorio y las horas de los avisos. |
 
 ## Si algo falla
@@ -176,11 +234,13 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 - **«Me acabo de reiniciar: si todavía la quieres, apriétalo otra vez»:** apretaste un botón mientras el add-on estaba apagado o arrancando; por si acaso no imprime algo que pediste hace rato.
 - **«no he podido revisar tus ventas»:** avisa si lleva más de media hora fallando, y avisa también cuando se arregla.
 - **«no puedo avisarte del stock»:** a la app le falta el permiso «Publicación y sincronización» en Lectura. Dáselo en el portal (tu app → «Editar»), mándale `/stock` al bot y, si sigue igual, `/autorizar`. Si no quieres avisos de stock, pon `stock_minimo` en 0.
+- **La cuenta de una pieza no cuadra:** ponle el número que contaste (`/piezas polipropileno 38`) y revisa con `/piezas` que cada publicación use lo que debe. Lo que más la mueve: ventas por fuera de Mercado Libre, devoluciones y una receta mal entendida.
+- **Una publicación sale con «no sé qué usa» o con ❓:** su título no nombra la pieza como tú la llamaste (por ejemplo, dice «PP» y la pieza es «polipropileno»). Dile qué usa con `/receta`.
 - **No llegó el recordatorio:** solo llega si hay paquetes para hoy o atrasados; pregúntale `/despachos`. El registro dice cada mañana si lo mandó o si no había nada.
 
 ## Seguridad
 
-- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos, tus publicaciones (para el stock) y la etiqueta, y la etiqueta solo cuando aprietas el botón. No cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó). En `simular` no baja etiquetas.
+- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos, tus publicaciones (para el stock y las piezas) y la etiqueta, y la etiqueta solo cuando aprietas el botón. No cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó): la cuenta de las piezas en físico vive en el add-on y no toca el stock de tus publicaciones. En `simular` no baja etiquetas.
 - **Sin puertos ni página.** Los tokens de Mercado Libre y del bot se guardan en el add-on (`/data` y sus opciones) y entran en los respaldos de Home Assistant, como tus otras contraseñas. El token del bot nunca sale en el registro.
 - **El bot solo te atiende a ti:** botones y comandos de cualquier otro chat se ignoran.
 - **Nextcloud:** usuario propio con contraseña de aplicación; solo ve si existe «Imprimir» y deja ahí la etiqueta. No crea carpetas, no borra y no sobrescribe.

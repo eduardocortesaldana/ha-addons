@@ -1,12 +1,15 @@
 """Telegram, Nextcloud y la configuración del add-on."""
 import json
 import queue
+import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import requests
 
+import ventas
 from ventas import addon, hoja
 from ventas.config import ErrorConfig, Lugar, leer_lugar
 from ventas.escucha import Escucha
@@ -311,6 +314,36 @@ def test_recordatorio_y_stock_como_vienen_y_mal_escritos():
             addon.armar({**BUENAS, "recordatorio_hora": mala})
     with pytest.raises(ErrorConfig, match="stock_minimo es un número"):
         addon.armar({**BUENAS, "stock_minimo": "cinco"})
+
+
+def test_pieza_minima_como_viene_y_mal_escrita():
+    assert addon.armar(BUENAS).pieza_minima == 10      # opciones de una versión anterior, sin la opción
+    assert addon.armar({**BUENAS, "pieza_minima": 0}).pieza_minima == 0
+    assert addon.armar({**BUENAS, "pieza_minima": "25"}).pieza_minima == 25
+    with pytest.raises(ErrorConfig, match="pieza_minima es un número"):
+        addon.armar({**BUENAS, "pieza_minima": "diez"})
+
+
+def test_opciones_esquema_y_textos_coinciden():
+    """Cada opción de config.yaml tiene su esquema y su texto en las dos traducciones (que van iguales)."""
+    raiz = Path(addon.__file__).resolve().parents[1]
+
+    def claves(texto, seccion):
+        dentro, halladas = False, []
+        for linea in texto.split("\n"):
+            if linea and not linea.startswith((" ", "#")):
+                dentro = linea.rstrip() == f"{seccion}:"
+            elif dentro and re.match(r"^  [a-z_0-9]+:", linea):
+                halladas.append(linea.strip().split(":")[0])
+        return halladas
+
+    config = (raiz / "config.yaml").read_text(encoding="utf-8")
+    es = (raiz / "translations" / "es.yaml").read_text(encoding="utf-8")
+    opciones = claves(config, "options")
+    assert opciones and opciones == claves(config, "schema") == claves(es, "configuration")
+    assert es == (raiz / "translations" / "en.yaml").read_text(encoding="utf-8")
+    assert f'version: "{ventas.__version__}"' in config
+    assert f"## {ventas.__version__}\n" in (raiz / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def test_armar_sin_nextcloud_ni_chat():

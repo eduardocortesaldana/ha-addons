@@ -4,16 +4,19 @@ botón (al bajarla, Mercado Libre ya la cuenta como impresa) y se deja en la car
 «directo» en el nombre: el add-on Impresión la imprime sin mandar su tarjeta y avisa cómo va con eventos de Home
 Assistant, que aquí cambian el mismo mensaje (imprimiendo, impresa, falta papel…). También avisa si una venta ya
 avisada se cancela, manda cada mañana el recordatorio de lo que hay que despachar, avisa cuando a una publicación le
-queda poco stock y atiende los comandos del bot.
+queda poco stock, lleva la cuenta de las piezas en físico que comparten varias publicaciones (piezas.py) y atiende los
+comandos del bot.
 
 La primera vuelta solo toma nota de las ventas que ya había: avisa de las que lleguen después. En el registro van
 números (de orden y de envío), nunca nombres."""
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from . import piezas as inventario
 from . import textos
 from .hoja import hoja_prueba
 from .mercadolibre import ErrorMl, SinAutorizacion, SinPermiso, leer_codigo, liga_autorizacion, pkce
@@ -32,6 +35,8 @@ HORAS_RECORDATORIO = 6         # si el add-on arranca más tarde que esto despu�
 MIN_REINTENTAR = 10            # minutos para reintentar el recordatorio o el stock si Mercado Libre no contestó
 MIN_REVISAR_STOCK = 60         # el stock se revisa después de cada venta y, además, cada hora
 HORAS_CERRADA = 24             # por una publicación finalizada no se vuelve a preguntar en este tiempo
+MAX_PIEZAS = 50                # tipos de pieza que se pueden llevar
+PEOR = ("ok", "baja", "agotada")                             # cómo anda una pieza en físico, de mejor a peor
 FINALES = {"shipped", "delivered", "not_delivered", "cancelled"}
 # Con el envío en ready_to_ship: el paquete ya no está en tus manos (lo demás sigue por despachar)
 EN_PAQUETERIA = {"picked_up", "dropped_off", "in_hub", "authorized_by_carrier", "in_transit", "in_warehouse",
@@ -68,7 +73,15 @@ AYUDA = ("Aquí te llega cada venta nueva de Mercado Libre, con un botón para i
          "/ultimas: tus últimas ventas y cómo va cada etiqueta\n"
          "/despachos: los paquetes que tienes por despachar\n"
          "/stock: cuántas piezas le quedan a cada publicación\n"
+         "/piezas: las piezas que tienes en físico y qué usa cada publicación\n"
+         "/receta: corregir qué piezas usa una publicación\n"
          "/autorizar: una liga para autorizarme otra vez en Mercado Libre")
+SIN_PIEZAS = ("Todavía no llevo la cuenta de ninguna pieza. Dime cuántas tienes para vender de cada una, sin contar "
+              "las de ventas que ya te avisé y no has despachado. Por ejemplo:\n"
+              "/piezas polipropileno 40\n/piezas carbon 20\n/piezas plisado 30\n/piezas sal 16\n\n"
+              "Ponle a cada pieza el nombre con el que sale en el título de tus publicaciones: de ahí saco qué usa "
+              "cada una (un «Kit 3 Filtros Polipropileno» usa 3 de polipropileno). Después mándame /piezas para "
+              "ver qué entendí y corregirlo.")
 PERMISO_STOCK = ("Para ver el stock de tus publicaciones me falta un permiso en tu app de Mercado Libre:\n"
                  "1. Entra a developers.mercadolibre.com.mx/devcenter, abre tu app y elige «Editar».\n"
                  "2. En los permisos, pon «Publicación y sincronización» en «Lectura» y guarda.\n"
@@ -86,6 +99,7 @@ class Venta:
     total: float = 0.0
     estados: set = field(default_factory=set)
     fecha: float = 0.0             # la orden más vieja del envío, en segundos
+    items: list = field(default_factory=list)        # [(número de publicación, título, cantidad)]
 
     @property
     def pagada(self):
@@ -128,6 +142,8 @@ def agrupar(ordenes):
                 cantidad = 1
             v.productos.append((str(item.get("title") or "Producto"), cantidad,
                                 str(item.get("seller_sku") or item.get("seller_custom_field") or "")))
+            if item.get("id"):
+                v.items.append((str(item["id"]), str(item.get("title") or ""), cantidad))
         try:
             v.total += float(o.get("total_amount") or 0)
         except (TypeError, ValueError):
@@ -382,6 +398,7 @@ class Servicio:
             return
         reg.update(msg=numero, avisada=True, avisada_en=self.reloj())
         self._stock_pendiente = True       # se vendió algo: a ver cómo quedó el stock
+        self._descontar(v, reg)
         log.info("Venta nueva: orden(es) %s, envío %s.", ", ".join(map(str, v.ordenes)), v.envio or "-")
 
     def _avisar_cancelada(self, v, reg):
@@ -389,6 +406,9 @@ class Servicio:
             nota = "No la mandes. Ya habías mandado a imprimir su etiqueta: si ya salió, tírala."
         else:
             nota = "No la mandes ni imprimas su etiqueta."
+        de_piezas = self._regresar(v, reg)
+        if de_piezas:
+            nota += f"\n\n{de_piezas}"
         self.tg.enviar(textos.aviso_cancelada(v, nota), sonido=self.cfg.sonido)
         if reg.get("msg"):
             self._redibujar(v.clave, reg)
@@ -541,9 +561,9 @@ class Servicio:
     # ------------------------------------------------------------------ el stock de las publicaciones
     def _leer_stock(self):
         """Cómo está el stock de tus publicaciones activas y de las que Mercado Libre pausó por agotarse:
-        {clave: {"titulo", "cantidad", "nivel", "pausada"}}. La clave es la publicación o, si tiene variantes,
-        publicación:variante. Una pausada a mano no cuenta: no es cosa de stock. Por una finalizada no se vuelve a
-        preguntar hasta el día siguiente."""
+        {clave: {"titulo", "cantidad", "nivel", "pausada", "item", "titulo_item", "titulo_completo"}}. La clave es
+        la publicación o, si tiene variantes, publicación:variante (su publicación va en "item"). Una pausada a
+        mano no cuenta: no es cosa de stock. Por una finalizada no se vuelve a preguntar hasta el día siguiente."""
         vendedor, minimo, actual, ahora = self._vendedor(), self.cfg.stock_minimo, {}, self.reloj()
         ids = self.ml.publicaciones(vendedor)
         cerradas = self.meta.get("stock_cerradas")
@@ -572,14 +592,17 @@ class Servicio:
                     n = 0
                 nivel = "agotado" if (n == 0 or agotada) else "bajo" if n <= minimo else "ok"
                 actual[clave] = {"titulo": textos.nombre_publicacion(item, variante), "cantidad": n,
-                                 "nivel": nivel, "pausada": agotada}
+                                 "nivel": nivel, "pausada": agotada, "item": item_id,
+                                 "titulo_item": textos.nombre_publicacion(item),
+                                 "titulo_completo": textos.limpiar(item.get("title"), 200)}
         self.meta["stock_cerradas"] = cerradas
         return actual
 
     def revisar_stock(self, forzar=False):
-        """Revisa el stock de tus publicaciones (después de cada venta y, además, cada hora) y avisa de la que bajó
-        a stock_minimo o se agotó. Devuelve cómo está cada una, o None si no tocaba revisar o no se pudo."""
-        if not self.cfg.stock_minimo or not self.ml.autorizado:
+        """Revisa el stock de tus publicaciones (después de cada venta o de cambiar una pieza y, además, cada hora)
+        y avisa de la que bajó a stock_minimo o se agotó, y de las que ofrecen más piezas de las que tienes en
+        físico. Devuelve cómo está cada una, o None si no tocaba revisar o no se pudo."""
+        if not (self.cfg.stock_minimo or self.piezas) or not self.ml.autorizado:
             return None
         ahora = self.reloj()
         toca = ahora - float(self.meta.get("stock_revisado") or 0) >= MIN_REVISAR_STOCK * 60
@@ -614,7 +637,9 @@ class Servicio:
             self.estado.guardar()
             return None
         self.meta.pop(sin_permiso, None)
-        self._avisar_stock(actual)
+        if self.cfg.stock_minimo:
+            self._avisar_stock(actual)
+        self._avisar_piezas(actual)
         self.estado.guardar()
         return actual
 
@@ -669,6 +694,248 @@ class Servicio:
         orden = sorted(actual.values(), key=lambda p: (p["cantidad"], p["titulo"]))
         return "\n".join(["Stock de tus publicaciones:"]
                          + [textos.renglon_stock(p) + (" ⚠️" if p["nivel"] != "ok" else "") for p in orden])
+
+    # ------------------------------------------------------------------ las piezas en físico
+    @property
+    def piezas(self):
+        """{clave: {"nombre", "cantidad", "minimo"?, "nivel", "sobra"}}: lo que tienes para vender de cada pieza."""
+        return self.estado.d["piezas"]
+
+    def _receta(self, item_id, titulo):
+        """Qué piezas usa esa publicación: lo que corregiste con /receta o, si no, lo que dice su título."""
+        corregida = self.estado.d["recetas"].get(str(item_id))
+        if isinstance(corregida, dict):
+            return {c: int(n) for c, n in corregida.items() if c in self.piezas}
+        return inventario.receta_del_titulo(titulo, list(self.piezas))
+
+    def _minimo(self, p):
+        return p["minimo"] if p.get("minimo") is not None else self.cfg.pieza_minima
+
+    def _nivel(self, p):
+        """Anota cómo anda esa pieza («ok», «baja» o «agotada») y devuelve True si acaba de empeorar, para
+        avisarlo una sola vez. Con el mínimo en 0 no hay avisos de esa pieza."""
+        minimo, n = self._minimo(p), inventario.hay(p)
+        nivel = "ok" if not minimo or n > minimo else "agotada" if n == 0 else "baja"
+        peor = PEOR.index(nivel) > PEOR.index(p.get("nivel") if p.get("nivel") in PEOR else "ok")
+        p["nivel"] = nivel
+        return peor
+
+    def _descontar(self, v, reg):
+        """Con una venta nueva (ya avisada), descuenta sus piezas de lo que tienes y avisa si alguna quedó baja o
+        se acabó. Lo descontado se anota en el envío, por si la venta se cancela."""
+        if self.simular or not self.piezas:
+            return
+        usadas = {}
+        for item_id, titulo, cantidad in v.items:
+            for clave, n in self._receta(item_id, titulo).items():
+                usadas[clave] = usadas.get(clave, 0) + n * cantidad
+        if not usadas:
+            return
+        avisos = []
+        for clave, n in usadas.items():
+            p = self.piezas[clave]
+            p["cantidad"] = int(p.get("cantidad") or 0) - n
+            if self._nivel(p):
+                avisos.append(f"📦 {inventario.quedan(p)} en físico.")
+        reg["piezas"] = usadas
+        log.info("Venta del envío %s: descontadas %d pieza(s) de %d tipo(s).", v.clave, sum(usadas.values()),
+                 len(usadas))
+        if avisos:
+            self.tg.enviar("\n".join(avisos + ["Con /piezas ves para cuánto alcanza en cada publicación."]))
+
+    def _regresar(self, v, reg):
+        """Venta cancelada: si el paquete no había salido, regresa sus piezas a lo que tienes. Devuelve qué decir
+        de eso en el aviso de la cancelación ("" si esa venta no descontó piezas)."""
+        usadas = {c: int(n) for c, n in (reg.get("piezas") or {}).items() if c in self.piezas}
+        if not usadas or self.simular:
+            return ""
+        cuales = inventario.dicha(usadas, self.piezas)
+        envio = self._envio(v.envio) if v.envio else None
+        if envio is None and v.envio:
+            return (f"No supe si el paquete ya había salido, así que no regresé sus piezas ({cuales}). Si no salió, "
+                    "súmalas con /piezas.")
+        estado, sub = str((envio or {}).get("status") or ""), str((envio or {}).get("substatus") or "")
+        if (reg.get("despachado") or estado in ("shipped", "delivered", "not_delivered")
+                or (estado == "ready_to_ship" and sub in EN_PAQUETERIA)):
+            return (f"El paquete ya había salido, así que no regresé sus piezas ({cuales}). Cuando vuelva, súmalas "
+                    "con /piezas.")
+        for clave, n in usadas.items():
+            p = self.piezas[clave]
+            p["cantidad"] = int(p.get("cantidad") or 0) + n
+            self._nivel(p)
+        reg.pop("piezas", None)
+        self._stock_pendiente = True
+        return f"Regresé sus piezas a lo que tienes en físico: {cuales}."
+
+    def _por_publicacion(self, actual):
+        """De lo que se leyó del stock, por publicación: {número: {"titulo", "completo", "ofrece", "receta",
+        "corregida", "alcanza"}}, y cuántas piezas de cada tipo ofrecen entre todas."""
+        pubs, ofrecidas = {}, {}
+        for p in actual.values():
+            d = pubs.setdefault(p["item"], {"titulo": p["titulo_item"], "completo": p["titulo_completo"],
+                                            "ofrece": 0})
+            d["ofrece"] += p["cantidad"]
+        for item_id, d in pubs.items():
+            d["receta"] = self._receta(item_id, d["completo"])
+            d["corregida"] = isinstance(self.estado.d["recetas"].get(item_id), dict)
+            d["alcanza"] = inventario.alcanza(d["receta"], self.piezas)
+            for clave, n in d["receta"].items():
+                ofrecidas[clave] = ofrecidas.get(clave, 0) + d["ofrece"] * n
+        return pubs, ofrecidas
+
+    def _avisar_piezas(self, actual):
+        """Después de ver el stock: de una pieza recién dada de alta dice cuántas publicaciones la usan (así se ve
+        si su nombre salió en los títulos); avisa de la publicación que sigue a la venta y ya no tiene piezas que
+        la surtan, y de la pieza de la que tus publicaciones ofrecen más de lo que hay. Una vez cada cosa, hasta
+        que se arregle y vuelva a pasar."""
+        if not self.piezas:
+            return
+        pubs, ofrecidas = self._por_publicacion(actual)
+        nuevas = [c for c in self.meta.pop("piezas_nuevas", None) or [] if c in self.piezas]
+        if nuevas:
+            lineas = []
+            for clave in nuevas:
+                p, usan = self.piezas[clave], sum(1 for d in pubs.values() if clave in d["receta"])
+                ofrece, hay = int(ofrecidas.get(clave) or 0), inventario.hay(p)
+                if not usan:
+                    lineas.append(f"⚠️ {p['nombre']}: ninguna de tus publicaciones la nombra en su título, así que "
+                                  "ninguna venta la descuenta. Ponle el nombre con el que sale en los títulos, o "
+                                  "dime qué publicación la usa con /receta.")
+                    continue
+                linea = (f"{p['nombre']}: la usa{'n' if usan > 1 else ''} {usan} de tus publicaciones, que "
+                         f"ofrece{'n' if usan > 1 else ''} {ofrece}")
+                lineas.append(f"{linea}: más de las {hay} que tienes. ⚠️" if ofrece > hay else f"{linea}.")
+            self.tg.enviar("\n".join(lineas + ["Con /piezas ves qué usa cada una y lo corriges si hace falta."]),
+                           siempre=True)
+        if self.simular:
+            return
+        avisos, antes, sin_alcance = [], set(self.meta.get("no_alcanza") or []), set()
+        for item_id, d in sorted(pubs.items(), key=lambda x: (x[1]["titulo"], x[0])):
+            if d["alcanza"] != 0 or d["ofrece"] <= 0:
+                continue
+            sin_alcance.add(item_id)
+            if item_id in antes:
+                continue
+            falta = ", ".join(f"{inventario.hay(self.piezas[c])} de {self.piezas[c]['nombre']}"
+                              for c, n in d["receta"].items() if inventario.hay(self.piezas[c]) < n)
+            avisos.append(f"⛔ Ya no alcanza para: {d['titulo']}\nUsa {inventario.dicha(d['receta'], self.piezas)} y "
+                          f"en físico hay {falta}. Mercado Libre la sigue ofreciendo ({d['ofrece']}): bájale el "
+                          "stock o páusala.")
+        self.meta["no_alcanza"] = sorted(sin_alcance)
+        de_mas = []
+        for clave in sorted(self.piezas):
+            p = self.piezas[clave]
+            ofrece, hay = int(ofrecidas.get(clave) or 0), inventario.hay(p)
+            sobra = ofrece > hay
+            if sobra and not p.get("sobra") and clave not in nuevas:
+                de_mas.append(f"⚠️ Ofreces más {p['nombre']} del que tienes: {ofrece} en tus publicaciones y {hay} "
+                              "en físico.")
+            p["sobra"] = sobra
+        cuantos = len(avisos) + len(de_mas)
+        if de_mas:
+            avisos.append("\n".join(de_mas + ["Con /piezas ves para cuánto alcanza en cada publicación."]))
+        if avisos:
+            self.tg.enviar("\n\n".join(avisos))
+            log.info("Piezas: %d aviso(s) de publicaciones que ofrecen más de lo que hay.", cuantos)
+
+    def _piezas_dicho(self, pedido=""):
+        """/piezas: lo que tienes de cada pieza y qué usa cada publicación, numeradas para /receta. Con algo
+        después («/piezas polipropileno 40», «+50», «-2», «min 15», «borrar»), cambia la cuenta de esa pieza."""
+        if pedido.strip():
+            return self._cambiar_pieza(pedido)
+        if not self.piezas:
+            return SIN_PIEZAS
+        if not self.ml.autorizado:
+            return inventario.resumen(self.piezas, None, {}, self.cfg.pieza_minima,
+                                      "No veo tus publicaciones: todavía falta autorizarme en Mercado Libre (busca "
+                                      "la liga que te mandé).")
+        actual = self.revisar_stock(forzar=True)
+        if actual is None:
+            return inventario.resumen(self.piezas, None, {}, self.cfg.pieza_minima,
+                                      PERMISO_STOCK if self.meta.get(self._clave_sin_permiso()) else "")
+        pubs, ofrecidas = self._por_publicacion(actual)
+        orden = sorted(pubs.items(), key=lambda x: (inventario.normal(x[1]["titulo"]), x[0]))
+        self.meta["lista_recetas"] = [[item_id, d["titulo"], d["completo"]]
+                                      for item_id, d in orden[:inventario.MAX_LISTA]]
+        self.estado.guardar()
+        filas = [(d["titulo"], d["ofrece"], d["receta"], d["alcanza"], d["corregida"],
+                  inventario.sin_reconocer(d["completo"], list(self.piezas))) for _, d in orden]
+        return inventario.resumen(self.piezas, filas, ofrecidas, self.cfg.pieza_minima)
+
+    def _cambiar_pieza(self, pedido):
+        """Fija, suma o resta lo que tienes de una pieza, cambia su mínimo o deja de llevarla."""
+        try:
+            clave, nombre, que, numero = inventario.leer_pieza(pedido)
+        except inventario.ErrorPiezas as e:
+            return str(e)
+        p = self.piezas.get(clave)
+        nueva = p is None
+        if nueva:
+            if que != "fijar":
+                return (f"No llevo ninguna pieza «{nombre}». Para empezar a llevarla, dime cuántas tienes: "
+                        f"/piezas {nombre} 40")
+            if len(self.piezas) >= MAX_PIEZAS:
+                return f"Ya llevas {MAX_PIEZAS} piezas; borra alguna antes de agregar otra."
+            p = {"nombre": nombre, "cantidad": 0}
+        antes = int(p.get("cantidad") or 0)
+        if que == "borrar":
+            del self.piezas[clave]
+            self.estado.guardar()
+            return f"Ya no llevo la cuenta de {p['nombre']}."
+        cantidad = numero if que == "fijar" else antes + numero if que == "sumar" else antes
+        if abs(cantidad) > inventario.MAX_CANTIDAD:
+            return "Ese número es demasiado grande."
+        if que == "minimo":
+            p["minimo"] = numero
+        p["cantidad"] = cantidad
+        texto = f"{p['nombre']}: {antes} → {cantidad} en físico." if que == "sumar" else \
+            f"{p['nombre']}: {cantidad} en físico."
+        self.piezas[clave] = p
+        self._nivel(p)
+        minimo = self._minimo(p)
+        if not minimo:
+            texto += " No te aviso cuando queden pocas." if que == "minimo" else ""
+        elif p["nivel"] == "ok":
+            texto += f" Te aviso cuando queden {minimo} o menos."
+        elif p["nivel"] == "baja":
+            texto += f" Ya son {minimo} o menos; te aviso cuando se acaben."
+        if nueva:                          # en cuanto vea tus publicaciones, dice cuántas la usan
+            self.meta["piezas_nuevas"] = [c for c in self.meta.get("piezas_nuevas") or [] if c != clave] + [clave]
+        self._stock_pendiente = True       # a ver si alcanza para lo que ofrecen tus publicaciones
+        self.estado.guardar()
+        return texto
+
+    def _receta_dicho(self, pedido):
+        """/receta N …: corrige qué piezas usa la publicación N de la lista de /piezas."""
+        m = re.fullmatch(r"\s*(\d{1,3})\s+(.+?)\s*", str(pedido or ""), re.DOTALL)
+        if not m:
+            return ("Así se usa, con el número que tiene la publicación en /piezas:\n"
+                    + inventario.EJEMPLOS_RECETA)
+        lista = self.meta.get("lista_recetas") or []
+        if not lista:
+            return "Primero mándame /piezas para ver el número de cada publicación."
+        n = int(m.group(1))
+        if not 1 <= n <= len(lista):
+            return f"Ese número no está en la lista de /piezas (va del 1 al {len(lista)})."
+        item_id, titulo, completo = lista[n - 1]
+        recetas, que = self.estado.d["recetas"], inventario.normal(m.group(2))
+        if que == "auto":
+            recetas.pop(item_id, None)
+            receta = self._receta(item_id, completo)
+            texto = (f"{titulo}: otra vez lo que dice su título, {inventario.dicha(receta, self.piezas)}." if receta
+                     else f"{titulo}: otra vez lo que dice su título, y ahí no veo ninguna pieza.")
+        elif que == "nada":
+            recetas[item_id] = {}
+            texto = f"{titulo}: ya no descuenta piezas."
+        else:
+            try:
+                recetas[item_id] = inventario.leer_receta(m.group(2), self.piezas)
+            except inventario.ErrorPiezas as e:
+                return str(e)
+            texto = f"{titulo}: ahora usa {inventario.dicha(recetas[item_id], self.piezas)}."
+        self._stock_pendiente = True
+        self.estado.guardar()
+        return texto
 
     # ------------------------------------------------------------------ la tarjeta (el mensaje con el botón)
     def _linea(self, reg, prueba=False):
@@ -909,6 +1176,10 @@ class Servicio:
             self.tg.enviar(self._despachos_dicho(), siempre=True)
         elif comando == "/stock":
             self.tg.enviar(self._stock_dicho(), siempre=True)
+        elif comando in ("/piezas", "/pieza", "/receta"):
+            pedido = texto.split(None, 1)[1] if len(texto.split(None, 1)) > 1 else ""
+            self.tg.enviar(self._receta_dicho(pedido) if comando == "/receta" else self._piezas_dicho(pedido),
+                           siempre=True)
         elif comando == "/autorizar":
             self.pedir_autorizacion(forzar=True, renovar=True)
         elif texto:
