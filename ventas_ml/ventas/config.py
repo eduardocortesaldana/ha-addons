@@ -48,4 +48,6 @@ class Config:
     nc_carpeta: str = "Imprimir"
     etiqueta_opciones: str = "horizontal doble cara"   # entre corchetes en el nombre (con «directo»): para Impresión
     revisar_cada_min: int = 2
+    recordatorio_hora: str = "08:00"             # el recordatorio de despacho de cada mañana ("" = sin recordatorio)
+    stock_minimo: int = 5                        # avisa cuando a una publicación le queda esto o menos (0 = no avisa)
     zona: ZoneInfo = field(default_factory=lambda: ZoneInfo("America/Mexico_City"))

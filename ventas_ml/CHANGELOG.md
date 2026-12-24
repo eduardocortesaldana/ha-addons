@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.3.0
+
+- **Recordatorio de despacho:** cada mañana, a la hora de `recordatorio_hora` (como viene, 8:00), te dice qué paquetes despachas ese día, cuáles van atrasados y cuáles siguen, con cómo va la etiqueta de cada uno. Solo llega si hay algo para hoy o atrasado. Cuenta también las ventas de antes de instalar el add-on.
+- **Aviso de stock:** avisa cuando a una publicación le quedan `stock_minimo` piezas o menos (como viene, 5) y cuando se agota. Revisa después de cada venta y cada hora. Necesita que la app de Mercado Libre tenga «Publicación y sincronización» en Lectura; sin ese permiso lo dice una vez y lo demás sigue igual.
+- Comandos nuevos: `/despachos`, `/stock` y `/autorizar` (una liga para autorizar otra vez, por ejemplo después de cambiar los permisos de la app).
+- «Impresa desde Mercado Libre» se reconoce también por la fecha de primera impresión del envío y por más estados del envío.
+
 ## 0.2.0
 
 - **Bot propio:** los avisos llegan por un bot de Telegram solo para este add-on («Ventas ML», el que creas con BotFather), ya no por el bot de Home Assistant. Va en la nueva opción `telegram_token`; `telegram_chat` es tu chat con ese bot.

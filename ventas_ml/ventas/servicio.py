@@ -3,7 +3,8 @@
 botón (al bajarla, Mercado Libre ya la cuenta como impresa) y se deja en la carpeta «Imprimir» de Nextcloud con
 «directo» en el nombre: el add-on Impresión la imprime sin mandar su tarjeta y avisa cómo va con eventos de Home
 Assistant, que aquí cambian el mismo mensaje (imprimiendo, impresa, falta papel…). También avisa si una venta ya
-avisada se cancela, y atiende los comandos del bot.
+avisada se cancela, manda cada mañana el recordatorio de lo que hay que despachar, avisa cuando a una publicación le
+queda poco stock y atiende los comandos del bot.
 
 La primera vuelta solo toma nota de las ventas que ya había: avisa de las que lleguen después. En el registro van
 números (de orden y de envío), nunca nombres."""
@@ -15,7 +16,7 @@ from datetime import datetime
 
 from . import textos
 from .hoja import hoja_prueba
-from .mercadolibre import ErrorMl, SinAutorizacion, leer_codigo, liga_autorizacion, pkce
+from .mercadolibre import ErrorMl, SinAutorizacion, SinPermiso, leer_codigo, liga_autorizacion, pkce
 from .nextcloud import AccesoNegado, FaltaCarpeta, YaExiste
 
 log = logging.getLogger("ventas")
@@ -26,10 +27,18 @@ MIN_AVISAR_FALLA = 30          # minutos fallando seguido antes de avisar (una v
 HORAS_LIGA = 24                # la liga para autorizar se cambia por una nueva después de esto
 MIN_MISMO_MENSAJE = 60         # si la etiqueta sale antes de esto, el botón aparece en el mismo aviso de la venta
 SEG_SIN_RESPUESTA = 180        # sin noticias de Impresión en este tiempo, se dice en la tarjeta
+DIAS_DESPACHO = 20             # el recordatorio de despacho ve las ventas de estos últimos días
+HORAS_RECORDATORIO = 6         # si el add-on arranca más tarde que esto después de la hora, ese día ya no lo manda
+MIN_REINTENTAR = 10            # minutos para reintentar el recordatorio o el stock si Mercado Libre no contestó
+MIN_REVISAR_STOCK = 60         # el stock se revisa después de cada venta y, además, cada hora
+HORAS_CERRADA = 24             # por una publicación finalizada no se vuelve a preguntar en este tiempo
 FINALES = {"shipped", "delivered", "not_delivered", "cancelled"}
+# Con el envío en ready_to_ship: el paquete ya no está en tus manos (lo demás sigue por despachar)
+EN_PAQUETERIA = {"picked_up", "dropped_off", "in_hub", "authorized_by_carrier", "in_transit", "in_warehouse",
+                 "rejected_in_hub", "waiting_for_last_mile_authorization"}
 # El envío ya pasó por la impresión: si la etiqueta no la bajé yo, la imprimiste desde Mercado Libre
-YA_IMPRESA = {"printed", "ready_for_pickup", "picked_up", "dropped_off", "in_hub", "in_packing_list",
-              "ready_for_dispatch", "authorized_by_carrier", "in_warehouse"}
+YA_IMPRESA = {"printed", "ready_for_pickup", "ready_for_dropoff", "in_pickup_list", "in_packing_list", "in_plp",
+              "ready_for_dispatch"} | EN_PAQUETERIA
 
 # Cómo va la etiqueta de cada envío (reg["etiqueta"])
 VIGILAR = {"pendiente", "lista", "no_baja"}              # en cada vuelta se le pregunta a Mercado Libre por el envío
@@ -54,7 +63,16 @@ CORTO = {"pendiente": "su etiqueta todavía no sale", "lista": "etiqueta por imp
          "sin_nextcloud": "imprímela desde Mercado Libre"}
 AYUDA = ("Aquí te llega cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta en la impresora "
          "de la casa. Mientras no lo aprietes, en Mercado Libre sigue saliendo «Imprimir etiqueta». Si la venta se "
-         "cancela, también te aviso aquí.\n\n/ultimas: tus últimas ventas y cómo va cada etiqueta")
+         "cancela, también te aviso aquí. Cada mañana te recuerdo lo que hay que despachar y te aviso cuando a una "
+         "publicación le queda poco stock.\n\n"
+         "/ultimas: tus últimas ventas y cómo va cada etiqueta\n"
+         "/despachos: los paquetes que tienes por despachar\n"
+         "/stock: cuántas piezas le quedan a cada publicación\n"
+         "/autorizar: una liga para autorizarme otra vez en Mercado Libre")
+PERMISO_STOCK = ("Para ver el stock de tus publicaciones me falta un permiso en tu app de Mercado Libre:\n"
+                 "1. Entra a developers.mercadolibre.com.mx/devcenter, abre tu app y elige «Editar».\n"
+                 "2. En los permisos, pon «Publicación y sincronización» en «Lectura» y guarda.\n"
+                 "3. Mándame /stock para probar. Si sigo sin verlo, mándame /autorizar para autorizarme otra vez.")
 
 
 @dataclass
@@ -82,6 +100,11 @@ def _comprador(o):
     b = o.get("buyer") or {}
     nombre = " ".join(x for x in (str(b.get("first_name") or "").strip(), str(b.get("last_name") or "").strip()) if x)
     return nombre or str(b.get("nickname") or "").strip()
+
+
+def _ya_impresa(envio):
+    """La etiqueta de ese envío ya se imprimió (por su subestado o porque Mercado Libre anotó cuándo)."""
+    return str(envio.get("substatus") or "") in YA_IMPRESA or bool(envio.get("date_first_printed"))
 
 
 def agrupar(ordenes):
@@ -127,6 +150,7 @@ class Servicio:
         self.tg = tg
         self.simular = simular
         self.reloj = reloj
+        self._stock_pendiente = False      # hubo una venta: el stock se revisa en cuanto se pueda
 
     @property
     def envios(self):
@@ -174,22 +198,31 @@ class Servicio:
         return liga_autorizacion(self.cfg.sitio_auth, self.cfg.app_id, self.cfg.redirect_uri, a["state"],
                                  a.get("reto") or None)
 
-    def pedir_autorizacion(self, vencida=False, forzar=False):
-        """Manda la liga para autorizar (una vez al día, salvo con forzar) y la deja en el registro."""
+    def pedir_autorizacion(self, vencida=False, forzar=False, renovar=False):
+        """Manda la liga para autorizar (una vez al día, salvo con forzar) y la deja en el registro. Con renovar,
+        es porque la pediste con /autorizar: la autorización de ahora sigue sirviendo mientras no uses la liga."""
         if not forzar and self.meta.get("aviso_autorizar") == self._hoy():
             return
         url = self.liga()
-        log.warning("Falta autorizar la app en Mercado Libre. La liga va a tu chat de Telegram y está aquí: %s", url)
-        inicio = ("⚠️ Ventas Mercado Libre: Mercado Libre ya no acepta la autorización del add-on (se venció o se "
-                  "revocó). Mientras no la renueves, no veo tus ventas." if vencida else
-                  "🔑 Ventas Mercado Libre: falta autorizarlo con tu cuenta de Mercado Libre.")
+        if renovar:
+            log.info("Liga para autorizar otra vez la app en Mercado Libre (va a tu chat de Telegram): %s", url)
+            inicio = ("🔑 Ventas Mercado Libre: liga para autorizarlo otra vez con tu cuenta de Mercado Libre (por "
+                      "ejemplo, después de cambiar los permisos de la app). Mientras no la uses, sigo con la "
+                      "autorización de ahora.")
+        else:
+            log.warning("Falta autorizar la app en Mercado Libre. La liga va a tu chat de Telegram y está aquí: %s",
+                        url)
+            inicio = ("⚠️ Ventas Mercado Libre: Mercado Libre ya no acepta la autorización del add-on (se venció o "
+                      "se revocó). Mientras no la renueves, no veo tus ventas." if vencida else
+                      "🔑 Ventas Mercado Libre: falta autorizarlo con tu cuenta de Mercado Libre.")
         texto = (f"{inicio}\n\n"
                  f"1. Abre esta liga y entra con la cuenta de la tienda:\n{url}\n\n"
                  "2. Al aceptar, Mercado Libre te manda a otra dirección (no importa si esa página no abre): "
                  "cópiala completa.\n\n"
                  "3. Pégala en la opción «ml_autorizacion» del add-on, guarda y reinícialo. Hazlo enseguida: el "
                  "código caduca en unos minutos.")
-        self.meta["aviso_autorizar"] = self._hoy()     # así las vueltas de ese día no la repiten
+        if not renovar:
+            self.meta["aviso_autorizar"] = self._hoy()     # así las vueltas de ese día no la repiten
         self.estado.guardar()
         self.tg.enviar(texto, siempre=True)
 
@@ -348,6 +381,7 @@ class Servicio:
                         v.clave)
             return
         reg.update(msg=numero, avisada=True, avisada_en=self.reloj())
+        self._stock_pendiente = True       # se vendió algo: a ver cómo quedó el stock
         log.info("Venta nueva: orden(es) %s, envío %s.", ", ".join(map(str, v.ordenes)), v.envio or "-")
 
     def _avisar_cancelada(self, v, reg):
@@ -372,7 +406,7 @@ class Servicio:
                 envio = self._envio(reg["envio"])
                 if envio is None:
                     return
-            estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
+            estado = str(envio.get("status") or "")
             limite = textos.limite_despacho(envio, self.cfg.zona)
             if limite:
                 reg["limite"] = limite          # el día de dejarlo en la agencia (o de la colecta)
@@ -383,7 +417,7 @@ class Servicio:
                 log.info("El envío %s ya está «%s» y su etiqueta no se imprimió aquí.", clave, estado)
             elif estado != "ready_to_ship":
                 reg["libera"] = textos.libera(envio, self.cfg.zona)   # Mercado Libre todavía no la libera
-            elif sub in YA_IMPRESA and not reg.get("bajada"):
+            elif _ya_impresa(envio) and not reg.get("bajada"):
                 reg["etiqueta"] = "por_fuera"
                 log.info("La etiqueta del envío %s ya se imprimió desde Mercado Libre.", clave)
             elif antes == "pendiente":
@@ -406,6 +440,235 @@ class Servicio:
         limite = self.reloj() - DIAS_GUARDAR * 86400
         for clave in [c for c, r in self.envios.items() if float(r.get("fecha") or 0) < limite]:
             del self.envios[clave]
+
+    # ------------------------------------------------------------------ el recordatorio de despacho
+    def _despachos(self):
+        """Los paquetes pagados que siguen en tus manos, por su día límite de despacho: (hoy, atrasados, después,
+        envíos que no se pudieron ver). Cada paquete es (venta, día límite o None, cómo va su etiqueta). Lo que ya
+        salió se anota, para no volver a preguntarle a Mercado Libre por él."""
+        hoy_dia = datetime.fromtimestamp(self.reloj(), self.cfg.zona).date()
+        desde = self.reloj() - DIAS_DESPACHO * 86400
+        hoy, atrasados, despues, sin_ver = [], [], [], 0
+        ventas = agrupar(self.ml.ventas(self._vendedor())).values()
+        for v in sorted(ventas, key=lambda x: (x.fecha, x.ordenes[:1])):       # la venta más vieja primero
+            if not v.envio or not v.pagada or v.cancelada or (v.fecha and v.fecha < desde):
+                continue
+            reg = self.envios.get(v.clave)
+            if reg is not None and (reg.get("despachado") or reg.get("cancelada")):
+                continue
+            envio = self._envio(v.envio)
+            if envio is None:
+                sin_ver += 1
+                continue
+            estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
+            if (textos.logistica(envio) == "fulfillment" or estado in FINALES
+                    or (estado == "ready_to_ship" and sub in EN_PAQUETERIA)):
+                if reg is not None:
+                    reg["despachado"] = True
+                continue
+            if estado != "ready_to_ship":
+                etiqueta = "Mercado Libre aún no libera su etiqueta"
+            elif _ya_impresa(envio):
+                etiqueta = "etiqueta impresa"
+            else:
+                etiqueta = "falta imprimir su etiqueta"
+            limite = textos.dia_despacho(envio, self.cfg.zona)
+            paquete = (v, limite, etiqueta)
+            if limite is None or limite > hoy_dia:
+                despues.append(paquete)
+            elif limite == hoy_dia:
+                hoy.append(paquete)
+            else:
+                atrasados.append(paquete)
+        self.estado.guardar()
+        return hoy, atrasados, despues, sin_ver
+
+    def recordatorio(self):
+        """El recordatorio de despacho: una vez al día, a partir de recordatorio_hora (y no más de
+        HORAS_RECORDATORIO después, por si el add-on arranca tarde). Solo llega si hay paquetes para hoy o
+        atrasados."""
+        hora = self.cfg.recordatorio_hora
+        if not hora or not self.ml.autorizado:
+            return
+        clave = "recordatorio_sim" if self.simular else "recordatorio"
+        if self.meta.get(clave) == self._hoy():
+            return
+        ahora = datetime.fromtimestamp(self.reloj(), self.cfg.zona)
+        h, m = (int(x) for x in hora.split(":"))
+        pasados = (ahora.hour * 60 + ahora.minute) - (h * 60 + m)
+        if pasados < 0:
+            return
+        if pasados > HORAS_RECORDATORIO * 60:
+            self.meta[clave] = self._hoy()          # ya es tarde para el de hoy
+            self.estado.guardar()
+            return
+        if self.reloj() - float(self.meta.get("recordatorio_intento") or 0) < MIN_REINTENTAR * 60:
+            return
+        self.meta["recordatorio_intento"] = self.reloj()
+        try:
+            hoy, atrasados, despues, sin_ver = self._despachos()
+        except SinAutorizacion:
+            return                                  # la vuelta de ventas ya pide autorizar
+        except ErrorMl as e:
+            log.warning("No pude armar el recordatorio de despacho (%s); lo intento en %d min.", e, MIN_REINTENTAR)
+            return
+        if sin_ver and not (hoy or atrasados):
+            log.warning("No pude ver %d envío(s) para el recordatorio de despacho; lo intento en %d min.", sin_ver,
+                        MIN_REINTENTAR)
+            return
+        self.meta[clave] = self._hoy()
+        self.meta.pop("recordatorio_intento", None)
+        if hoy or atrasados:
+            self.tg.enviar(textos.aviso_despachos(hoy, atrasados, despues, sin_ver), sonido=self.cfg.sonido)
+            log.info("Recordatorio de despacho: %d para hoy, %d atrasado(s).", len(hoy), len(atrasados))
+        else:
+            log.info("Recordatorio de despacho: hoy no hay paquetes por despachar.")
+        self.estado.guardar()
+
+    def _despachos_dicho(self):
+        """Lo que contesta /despachos."""
+        if not self.ml.autorizado:
+            return "Todavía falta autorizarme en Mercado Libre: busca la liga que te mandé."
+        try:
+            hoy, atrasados, despues, sin_ver = self._despachos()
+        except ErrorMl as e:
+            return f"No pude ver tus envíos: {e}"
+        texto = textos.aviso_despachos(hoy, atrasados, despues, sin_ver)
+        if hoy or atrasados:
+            return texto
+        return "Hoy no tienes paquetes por despachar." + (f"\n\n{texto}" if texto else "")
+
+    # ------------------------------------------------------------------ el stock de las publicaciones
+    def _leer_stock(self):
+        """Cómo está el stock de tus publicaciones activas y de las que Mercado Libre pausó por agotarse:
+        {clave: {"titulo", "cantidad", "nivel", "pausada"}}. La clave es la publicación o, si tiene variantes,
+        publicación:variante. Una pausada a mano no cuenta: no es cosa de stock. Por una finalizada no se vuelve a
+        preguntar hasta el día siguiente."""
+        vendedor, minimo, actual, ahora = self._vendedor(), self.cfg.stock_minimo, {}, self.reloj()
+        ids = self.ml.publicaciones(vendedor)
+        cerradas = self.meta.get("stock_cerradas")
+        cerradas = {i: t for i, t in cerradas.items() if i in ids} if isinstance(cerradas, dict) else {}
+        for item_id in ids:
+            if ahora - float(cerradas.get(item_id) or 0) < HORAS_CERRADA * 3600:
+                continue
+            item = self.ml.publicacion(item_id)
+            como = str(item.get("status") or "")
+            if como == "closed":
+                cerradas[item_id] = ahora
+                continue
+            cerradas.pop(item_id, None)
+            agotada = como == "paused" and "out_of_stock" in (item.get("sub_status") or [])
+            if como != "active" and not agotada:
+                continue
+            variantes = [x for x in item.get("variations") or [] if isinstance(x, dict) and x.get("id")]
+            if variantes:
+                partes = [(f"{item_id}:{x['id']}", x, x.get("available_quantity")) for x in variantes]
+            else:
+                partes = [(item_id, None, item.get("available_quantity"))]
+            for clave, variante, cantidad in partes:
+                try:
+                    n = max(int(cantidad or 0), 0)
+                except (TypeError, ValueError):
+                    n = 0
+                nivel = "agotado" if (n == 0 or agotada) else "bajo" if n <= minimo else "ok"
+                actual[clave] = {"titulo": textos.nombre_publicacion(item, variante), "cantidad": n,
+                                 "nivel": nivel, "pausada": agotada}
+        self.meta["stock_cerradas"] = cerradas
+        return actual
+
+    def revisar_stock(self, forzar=False):
+        """Revisa el stock de tus publicaciones (después de cada venta y, además, cada hora) y avisa de la que bajó
+        a stock_minimo o se agotó. Devuelve cómo está cada una, o None si no tocaba revisar o no se pudo."""
+        if not self.cfg.stock_minimo or not self.ml.autorizado:
+            return None
+        ahora = self.reloj()
+        toca = ahora - float(self.meta.get("stock_revisado") or 0) >= MIN_REVISAR_STOCK * 60
+        if not (forzar or self._stock_pendiente or toca):
+            return None
+        self._stock_pendiente = False
+        self.meta["stock_revisado"] = ahora
+        sin_permiso = self._clave_sin_permiso()
+        try:
+            try:
+                actual = self._leer_stock()
+            except SinPermiso:
+                if self.meta.get(sin_permiso) and not forzar:
+                    raise
+                self.ml.renovar()       # por si el permiso es nuevo y el token es de antes de dárselo
+                actual = self._leer_stock()
+        except SinPermiso:
+            if not self.meta.get(sin_permiso):
+                self.meta[sin_permiso] = True
+                log.warning("La app de Mercado Libre no tiene permiso para ver tus publicaciones: no hay avisos de "
+                            "stock. Falta «Publicación y sincronización» en lectura.")
+                if not forzar:
+                    self.tg.enviar("⚠️ Ventas Mercado Libre: no puedo avisarte del stock.\n\n" + PERMISO_STOCK)
+            self.estado.guardar()
+            return None
+        except SinAutorizacion:
+            self.estado.guardar()
+            return None                 # la vuelta de ventas pide autorizar
+        except ErrorMl as e:
+            log.warning("No pude revisar el stock (%s); lo intento en %d min.", e, MIN_REINTENTAR)
+            self.meta["stock_revisado"] = ahora - (MIN_REVISAR_STOCK - MIN_REINTENTAR) * 60
+            self.estado.guardar()
+            return None
+        self.meta.pop(sin_permiso, None)
+        self._avisar_stock(actual)
+        self.estado.guardar()
+        return actual
+
+    def _clave_sin_permiso(self):
+        """Dónde se anota que ya se avisó que falta el permiso (aparte en simulación, que no manda avisos)."""
+        return "stock_sin_permiso_sim" if self.simular else "stock_sin_permiso"
+
+    def _avisar_stock(self, actual):
+        """La primera vez dice de una vez todo lo que ya está bajo; después, solo lo que cambia: una publicación
+        que baja a stock_minimo (un aviso, no uno por cada pieza que se vende) o que se agota."""
+        minimo, previo = self.cfg.stock_minimo, self.estado.d["stock"]
+        if self.simular or not self.meta.get("stock_inicio"):
+            bajos = sorted((p for p in actual.values() if p["nivel"] != "ok"),
+                           key=lambda p: (p["cantidad"], p["titulo"]))
+            if bajos:
+                self.tg.enviar("\n".join([f"📉 Publicaciones con {minimo} piezas o menos:"]
+                                         + [textos.renglon_stock(p) for p in bajos]
+                                         + ["", f"Te aviso cuando otra baje a {minimo}."]))
+            log.info("Stock: %d publicación(es), %d con %d piezas o menos.", len(actual), len(bajos), minimo)
+            if self.simular:
+                return                  # la simulación no gasta el primer aviso del modo normal
+            self.meta["stock_inicio"] = self.reloj()
+        else:
+            avisos = []                 # (piezas, título, texto): primero lo agotado
+            for clave, p in actual.items():
+                antes = (previo.get(clave) or {}).get("nivel")
+                if p["nivel"] == "agotado" and antes != "agotado":
+                    pausada = " (Mercado Libre la pausó)" if p["pausada"] else ""
+                    avisos.append((0, p["titulo"], f"⛔ Se agotó: {p['titulo']}{pausada}"))
+                elif p["nivel"] == "bajo" and antes in (None, "ok"):
+                    cuantas = "Queda 1 pieza" if p["cantidad"] == 1 else f"Quedan {p['cantidad']} piezas"
+                    avisos.append((p["cantidad"], p["titulo"], f"📉 {cuantas} de: {p['titulo']}"))
+            if avisos:
+                self.tg.enviar("\n".join(texto for _, _, texto in sorted(avisos)))
+                log.info("Stock: %d aviso(s) de publicaciones con poco stock o agotadas.", len(avisos))
+        self.estado.d["stock"] = {c: {"nivel": p["nivel"], "cantidad": p["cantidad"], "titulo": p["titulo"]}
+                                  for c, p in actual.items()}
+
+    def _stock_dicho(self):
+        """Lo que contesta /stock."""
+        if not self.cfg.stock_minimo:
+            return "Los avisos de stock están apagados (stock_minimo en 0)."
+        if not self.ml.autorizado:
+            return "Todavía falta autorizarme en Mercado Libre: busca la liga que te mandé."
+        actual = self.revisar_stock(forzar=True)
+        if actual is None:
+            if self.meta.get(self._clave_sin_permiso()):
+                return PERMISO_STOCK
+            return "No pude revisar tu stock ahora; intenta en un rato."
+        if not actual:
+            return "No veo publicaciones activas."
+        orden = sorted(actual.values(), key=lambda p: (p["cantidad"], p["titulo"]))
+        return "\n".join(["Stock de tus publicaciones:"]
+                         + [textos.renglon_stock(p) + (" ⚠️" if p["nivel"] != "ok" else "") for p in orden])
 
     # ------------------------------------------------------------------ la tarjeta (el mensaje con el botón)
     def _linea(self, reg, prueba=False):
@@ -642,6 +905,12 @@ class Servicio:
             self.tg.enviar(AYUDA, siempre=True)
         elif comando == "/ultimas":
             self.tg.enviar(self._ultimas(), siempre=True)
+        elif comando == "/despachos":
+            self.tg.enviar(self._despachos_dicho(), siempre=True)
+        elif comando == "/stock":
+            self.tg.enviar(self._stock_dicho(), siempre=True)
+        elif comando == "/autorizar":
+            self.pedir_autorizacion(forzar=True, renovar=True)
         elif texto:
             self.tg.enviar("No entiendo mensajes, solo los botones y los comandos.\n\n" + AYUDA, siempre=True)
 

@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from ventas.mercadolibre import (ErrorMl, EtiquetaNoLista, MercadoLibre, SinAutorizacion, leer_codigo,
+from ventas.mercadolibre import (ErrorMl, EtiquetaNoLista, MercadoLibre, SinAutorizacion, SinPermiso, leer_codigo,
                                  liga_autorizacion, pkce, reto_de)
 
 PDF = b"%PDF-1.7\n%%EOF\n"
@@ -205,3 +205,47 @@ def test_etiqueta_que_no_esta_lista(ml, resp):
     ml.sesion_falsa.para_get.append(resp)
     with pytest.raises(EtiquetaNoLista):
         ml.etiqueta(1)
+
+
+# ------------------------------------------------------------------ publicaciones (para el stock)
+def test_publicaciones_pide_todas_las_paginas(ml):
+    primera = [f"MLM{1000 + i}" for i in range(50)]
+    ml.sesion_falsa.para_get += [
+        Resp(200, {"results": primera, "paging": {"total": 52, "offset": 0, "limit": 50}}),
+        Resp(200, {"results": ["MLM2001", "MLM1000", "../orders", 7], "paging": {"total": 52, "offset": 50}})]
+    ids = ml.publicaciones(99)
+    assert ids == primera + ["MLM2001"]                  # sin repetidos ni nada que no sea un número de publicación
+    (url, params, _), (_, params2, _) = ml.sesion_falsa.gets
+    assert url == "https://api.mercadolibre.com/users/99/items/search"
+    assert params == {"limit": 50, "offset": 0} and params2 == {"limit": 50, "offset": 50}
+
+
+def test_publicaciones_sin_resultados(ml):
+    ml.sesion_falsa.para_get.append(Resp(200, {"results": [], "paging": {"total": 0}}))
+    assert ml.publicaciones(99) == [] and len(ml.sesion_falsa.gets) == 1
+    ml.sesion_falsa.para_get.append(Resp(200, {"otra": "cosa"}))
+    with pytest.raises(ErrorMl, match="lista de publicaciones"):
+        ml.publicaciones(99)
+
+
+def test_publicacion(ml):
+    ml.sesion_falsa.para_get.append(Resp(200, {"id": "MLM1001", "title": "Filtro", "available_quantity": 5}))
+    assert ml.publicacion("MLM1001")["available_quantity"] == 5
+    assert ml.sesion_falsa.gets[0][0] == "https://api.mercadolibre.com/items/MLM1001"
+    with pytest.raises(ErrorMl, match="número de publicación"):
+        ml.publicacion("MLM1/../../users/me")
+    assert len(ml.sesion_falsa.gets) == 1
+
+
+def test_sin_el_permiso_de_publicaciones(ml):
+    ml.sesion_falsa.para_get.append(Resp(403, {"message": "At least one policy returned UNAUTHORIZED.",
+                                               "status": 403}))
+    with pytest.raises(SinPermiso):
+        ml.publicaciones(99)
+
+
+def test_renovar_pide_un_token_nuevo(ml):
+    ml.sesion_falsa.para_post.append(token())
+    ml.renovar()
+    assert ml.tokens["access_token"] == "APP_USR-nuevo" and ml.tokens["refresh_token"] == "TG-refresh-2"
+

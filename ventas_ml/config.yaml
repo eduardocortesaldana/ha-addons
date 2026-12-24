@@ -1,7 +1,7 @@
 name: Ventas Mercado Libre
-version: "0.2.0"
+version: "0.3.0"
 slug: ventas_ml
-description: Avisa por su propio bot de Telegram cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta en la impresora de la casa
+description: Avisa por su propio bot de Telegram cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta; recuerda lo que hay que despachar y avisa del stock bajo
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/ventas_ml
 arch:
   - amd64
@@ -27,6 +27,8 @@ options:
   nc_carpeta: Imprimir
   etiqueta_opciones: horizontal doble cara
   revisar_cada_min: 2
+  recordatorio_hora: "08:00"
+  stock_minimo: 5
   zona_horaria: America/Mexico_City
 schema:
   modo: list(normal|simular|probar)
@@ -45,4 +47,6 @@ schema:
   nc_carpeta: str?
   etiqueta_opciones: str?
   revisar_cada_min: int(1,60)
+  recordatorio_hora: str?
+  stock_minimo: int(0,1000)
   zona_horaria: str

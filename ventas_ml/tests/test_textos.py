@@ -124,3 +124,44 @@ def test_cuando_libera_una_etiqueta_retenida():
 def test_resumen_de_la_venta():
     v = venta(titulo="Filtro Polipropileno")
     assert textos.resumen_venta(v) == "• Filtro Polipropileno × 1\nComprador: Ana Ruiz\nVenta #5"
+
+
+def test_dia_de_despacho():
+    from datetime import date
+    assert textos.dia_despacho({"lead_time": {"estimated_handling_limit": {"date": "2026-12-22T00:00:00.000-03:00"}}},
+                               ZONA) == date(2026, 12, 22)          # a medianoche: ese día tal cual
+    assert textos.dia_despacho({"lead_time": {"estimated_handling_limit": {"date": "2026-12-22T02:00:00.000Z"}}},
+                               ZONA) == date(2026, 12, 21)          # con hora: el día en la hora de la casa
+    assert textos.dia_despacho({"lead_time": {"buffering": {"date": "2026-12-23T00:00:00.000-06:00"}}},
+                               ZONA) == date(2026, 12, 23)
+    assert textos.dia_despacho({"lead_time": {"estimated_handling_limit": {"date": "mañana"}}}, ZONA) is None
+    assert textos.dia_despacho(None, ZONA) is None
+
+
+def test_aviso_de_despachos():
+    from datetime import date
+    v = venta(titulo="Filtro Polipropileno")
+    carrito = venta(comprador="")
+    carrito.productos = [("Filtro A", 2, ""), ("Filtro B", 1, ""), ("Filtro C", 1, "")]
+    assert textos.aviso_despachos([], [], []) == ""
+    assert textos.aviso_despachos([], [(v, date(2026, 12, 18), "etiqueta impresa")], []).split("\n") == [
+        "⚠️ Tienes 1 paquete sin despachar",
+        "• Filtro Polipropileno × 1 · Ana Ruiz · era para el vie 18 dic · etiqueta impresa"]
+    assert textos.aviso_despachos([(carrito, date(2026, 12, 21), "etiqueta impresa")], [], []).split("\n")[1] == \
+        "• Filtro A × 2 y 2 más · etiqueta impresa"
+    despues = [(v, date(2026, 12, 22 + i), "x") for i in range(7)] + [(v, date(2026, 12, 22), "x"), (v, None, "x")]
+    assert textos.aviso_despachos([], [], despues) == (
+        "Después: 2 para el mar 22 dic, 1 para el mié 23 dic, 1 para el jue 24 dic, 1 para el vie 25 dic, "
+        "1 para el sáb 26 dic, 2 más adelante, 1 sin fecha.")
+
+
+def test_nombre_de_la_publicacion():
+    item = {"id": "MLM1", "title": "Portafiltro\n10 pulgadas"}
+    assert textos.nombre_publicacion(item) == "Portafiltro 10 pulgadas"
+    variante = {"attribute_combinations": [{"name": "Color", "value_name": "Azul"}, {"name": "Rosca"},
+                                           {"name": "Medida", "value_name": "3/4"}]}
+    assert textos.nombre_publicacion(item, variante) == "Portafiltro 10 pulgadas (Azul, 3/4)"
+    assert textos.nombre_publicacion({"id": "MLM9"}) == "MLM9"
+    assert textos.renglon_stock({"nivel": "agotado", "cantidad": 0, "titulo": "A"}) == "• agotada — A"
+    assert textos.renglon_stock({"nivel": "bajo", "cantidad": 4, "titulo": "A"}) == "• 4 — A"
+

@@ -2,9 +2,10 @@
 servicio según `modo`. Las opciones de un solo uso (ml_autorizacion y el modo probar) se regresan solas por la API
 del Supervisor, para que un reinicio no las repita.
 
-Mientras corre, tres cosas llegan a una sola cola que atiende este hilo: lo que llega al bot de Telegram (botones y
-comandos), los avisos de Impresión (eventos de Home Assistant) y, cada `revisar_cada_min`, la vuelta por tus
-ventas. Así nada cambia el estado al mismo tiempo."""
+Mientras corre, todo lo atiende este hilo: lo que llega al bot de Telegram (botones y comandos) y los avisos de
+Impresión (eventos de Home Assistant) pasan por una sola cola; entre uno y otro da la vuelta por tus ventas cada
+`revisar_cada_min` y ve si toca el recordatorio de despacho o revisar el stock. Así nada cambia el estado al mismo
+tiempo."""
 import json
 import logging
 import os
@@ -77,11 +78,22 @@ def armar(o):
         cada = int(o.get("revisar_cada_min") or 2)
     except (TypeError, ValueError):
         cada = 2
+    hora = _texto(o, "recordatorio_hora", "08:00" if "recordatorio_hora" not in o else "")
+    if hora:
+        m = re.fullmatch(r"([01]?\d|2[0-3])[:.]([0-5]\d)", hora)
+        if not m:
+            raise ErrorConfig("recordatorio_hora va como 08:00 (de 0:00 a 23:59), o vacío para no recordar")
+        hora = f"{int(m.group(1)):02d}:{m.group(2)}"
+    try:
+        minimo = int(o.get("stock_minimo", 5) or 0)
+    except (TypeError, ValueError) as e:
+        raise ErrorConfig("stock_minimo es un número de piezas (0 para no avisar del stock)") from e
     return Config(app_id=app_id, clave_secreta=clave, redirect_uri=redirect, pkce=bool(o.get("ml_pkce", True)),
                   telegram_token=token, lugar=lugar, sonido=bool(o.get("sonido", True)), nextcloud=nextcloud,
                   nc_carpeta=carpeta,
                   etiqueta_opciones=opciones_impresion(o.get("etiqueta_opciones") or ""),
-                  revisar_cada_min=min(max(cada, 1), 60), zona=zona)
+                  revisar_cada_min=min(max(cada, 1), 60), recordatorio_hora=hora,
+                  stock_minimo=min(max(minimo, 0), 1000), zona=zona)
 
 
 def leer_opciones():
@@ -126,6 +138,10 @@ def describir(cfg):
     else:
         log.info("Etiquetas: sin Nextcloud (solo avisos de venta).")
     log.info("Revisa tus ventas cada %d min. PKCE: %s.", cfg.revisar_cada_min, "sí" if cfg.pkce else "no")
+    log.info("Recordatorio de despacho: %s.",
+             f"a las {cfg.recordatorio_hora}" if cfg.recordatorio_hora else "apagado")
+    log.info("Aviso de stock: %s.", f"cuando a una publicación le queden {cfg.stock_minimo} piezas o menos"
+             if cfg.stock_minimo else "apagado")
 
 
 def main():
@@ -191,10 +207,13 @@ def main():
             except Exception as e:  # noqa: BLE001
                 log.exception("Falló una vuelta (sigo en la próxima): %s", e)
             proxima = time.monotonic() + cfg.revisar_cada_min * 60
-        try:
-            srv.revisar_impresiones()
-        except Exception as e:  # noqa: BLE001
-            log.exception("Falló la revisión de las impresiones: %s", e)
+        for que, tarea in (("la revisión de las impresiones", srv.revisar_impresiones),
+                           ("el recordatorio de despacho", srv.recordatorio),
+                           ("la revisión del stock", srv.revisar_stock)):
+            try:
+                tarea()
+            except Exception as e:  # noqa: BLE001
+                log.exception("Falló %s: %s", que, e)
         try:
             tipo, datos, viejo = cola.get(timeout=max(1.0, min(30.0, proxima - time.monotonic())))
         except queue.Empty:

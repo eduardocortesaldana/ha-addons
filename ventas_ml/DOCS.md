@@ -2,6 +2,8 @@
 
 Te avisa cada venta nueva de Mercado Libre por su propio bot de Telegram («Ventas ML»), con un botón **🖨️ Imprimir etiqueta**. Al apretarlo, el add-on baja la etiqueta de Mercado Libre y la deja en la carpeta «Imprimir» de Nextcloud. Ahí el add-on **Impresión** la imprime sin mandarte su tarjeta, y en el mismo mensaje del bot ves cómo va: imprimiendo, impresa o si a la impresora le falta papel.
 
+Además, cada mañana te recuerda qué paquetes tienes que despachar ese día y te avisa cuando a una publicación le queda poco stock.
+
 El add-on no expone nada: no abre puertos ni tiene página. Cada 2 minutos le pregunta a Mercado Libre por tus ventas recientes (no usa notificaciones de Mercado Libre, que necesitarían una dirección pública). A Telegram también le pregunta qué apretaste, y escucha a Impresión por Home Assistant.
 
 ## Qué te llega
@@ -46,9 +48,46 @@ Mercado Libre no sabe si una etiqueta salió en papel: la cuenta como impresa en
 
 «Despacha a más tardar» sale del envío en Mercado Libre (`lead_time.estimated_handling_limit`): es el día en que tienes que dejar el paquete en la agencia (o en que pasa la colecta). Si viene sin hora, el aviso pone solo el día. Cuando Mercado Libre retiene una etiqueta (`buffered`), la fecha que trae es el día de despacho, y ese día la libera.
 
+### El recordatorio de despacho
+
+Cada mañana, a la hora de `recordatorio_hora` (como viene, las 8:00), te llega lo que sigue en tus manos:
+
+```
+📦 Hoy despachas 2 paquetes
+• Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x… × 1 · Ana Ruiz · falta imprimir su etiqueta
+• Filtro Carbon Activado × 2 · José Peña · etiqueta impresa
+
+⚠️ Atrasados: 1
+• Sal en grano 25 kg × 1 · Luis Mora · era para el vie 18 dic · etiqueta impresa
+
+Después: 1 para el mié 23 dic.
+```
+
+- Solo llega si hay algo para hoy o atrasado. Suena como el aviso de venta.
+- Cuenta todas tus ventas pagadas de los últimos 20 días, también las de antes de instalar el add-on. Lo que ya dejaste en la agencia (o ya recogió la colecta) no aparece.
+- «Hoy» es el día límite que da Mercado Libre: tienes todo ese día para despachar y al día siguiente lo marca como demorado.
+- Si el add-on arranca más de 6 horas después de la hora, ese día ya no lo manda. Con `recordatorio_hora` vacío, no hay recordatorio.
+- `/despachos` te dice lo mismo cuando quieras.
+
+### El aviso de stock
+
+Después de cada venta, y además cada hora, el add-on revisa cuántas piezas le quedan a cada publicación activa:
+
+- `📉 Quedan 5 piezas de: Kit 3 Filtros…` cuando una baja a `stock_minimo` (como viene, 5). Es un solo aviso: no repite con cada pieza que se vende después.
+- `⛔ Se agotó: …` cuando llega a cero (Mercado Libre la pausa).
+- La primera vez te manda de una vez la lista de las que ya están en ese número o menos.
+- Si una publicación tiene variantes, avisa por cada variante. Una publicación que pausaste tú no cuenta.
+- Cada publicación lleva su propio stock en Mercado Libre: vender un pack no le descuenta piezas a la publicación suelta.
+- `/stock` te manda la lista completa, de la que menos tiene a la que más.
+
+Para esto la app de Mercado Libre necesita un permiso más: **«Publicación y sincronización» en Lectura** (ver «La app en Mercado Libre»). Sin él, el bot te lo dice una vez y todo lo demás sigue funcionando. Con `stock_minimo` en 0, no revisa el stock.
+
 ### Comandos del bot
 
 - `/ultimas`: tus últimas 5 ventas, cómo va cada etiqueta y su fecha de despacho.
+- `/despachos`: los paquetes que tienes por despachar.
+- `/stock`: cuántas piezas le quedan a cada publicación.
+- `/autorizar`: una liga para autorizar otra vez la app en Mercado Libre (por ejemplo, después de cambiarle permisos). Mientras no la uses, el add-on sigue con la autorización de ahora.
 - `/ayuda`: qué hace el bot.
 
 El bot solo atiende tu chat (el de `telegram_chat`); lo demás lo ignora.
@@ -64,7 +103,7 @@ Mercado Libre pide una «aplicación» para dejar que un programa lea tus ventas
 3. **Flujos OAuth:** Authorization Code y **Refresh Token** (sin Refresh Token, la autorización dura solo 6 horas). Client Credentials no hace falta.
 4. **Requiere PKCE:** actívalo y deja `ml_pkce` encendido.
 5. **Negocios:** Mercado Libre.
-6. **Permisos:** «Venta y envíos de un producto» en **Lectura**; lo demás, «Sin acceso» («Usuarios» viene fijo).
+6. **Permisos:** «Venta y envíos de un producto» en **Lectura** y, para los avisos de stock, «Publicación y sincronización» en **Lectura**; lo demás, «Sin acceso» («Usuarios» viene fijo). Si agregas el de publicaciones después, entra a «Editar» en tu app, cámbialo y guarda; si el bot sigue sin ver tu stock, mándale `/autorizar`.
 7. **Tópicos y notificaciones:** ninguno, y la dirección de notificaciones vacía. El add-on no los usa.
 8. Acepta los términos y da **Solicitar validación**. Mercado Libre revisa la app: si la aprueba, aparece habilitada en el portal con su **App ID** (va en `ml_app_id`) y su **clave secreta** (va en `ml_clave_secreta`); si la rechaza, avisa por correo.
 
@@ -121,7 +160,9 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 | `nc_carpeta` | La carpeta compartida, como la ve el usuario del add-on (`Imprimir`). El add-on nunca la crea. |
 | `etiqueta_opciones` | Cómo se imprime la etiqueta: va entre corchetes en el nombre del archivo, para Impresión. Como viene: `horizontal doble cara`. Se le puede agregar, por ejemplo, `bn`. El add-on le agrega `directo`. |
 | `revisar_cada_min` | Cada cuántos minutos le pregunta a Mercado Libre. |
-| `zona_horaria` | Para la fecha de despacho y las horas de los avisos. |
+| `recordatorio_hora` | A qué hora llega el recordatorio de despacho (`08:00`). Vacío = sin recordatorio. |
+| `stock_minimo` | Avisa cuando a una publicación le quedan estas piezas o menos (`5`). `0` = sin avisos de stock. |
+| `zona_horaria` | Para la fecha de despacho, la hora del recordatorio y las horas de los avisos. |
 
 ## Si algo falla
 
@@ -134,10 +175,12 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 - **«Impresión no me ha dicho nada»:** revisa que Impresión esté prendido, en `normal` y en la versión 0.4.0 o más nueva. El archivo sigue en «Imprimir»: Impresión lo imprime en cuanto vuelva.
 - **«Me acabo de reiniciar: si todavía la quieres, apriétalo otra vez»:** apretaste un botón mientras el add-on estaba apagado o arrancando; por si acaso no imprime algo que pediste hace rato.
 - **«no he podido revisar tus ventas»:** avisa si lleva más de media hora fallando, y avisa también cuando se arregla.
+- **«no puedo avisarte del stock»:** a la app le falta el permiso «Publicación y sincronización» en Lectura. Dáselo en el portal (tu app → «Editar»), mándale `/stock` al bot y, si sigue igual, `/autorizar`. Si no quieres avisos de stock, pon `stock_minimo` en 0.
+- **No llegó el recordatorio:** solo llega si hay paquetes para hoy o atrasados; pregúntale `/despachos`. El registro dice cada mañana si lo mandó o si no había nada.
 
 ## Seguridad
 
-- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos y la etiqueta, y la etiqueta solo cuando aprietas el botón. No cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó). En `simular` no baja etiquetas.
+- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos, tus publicaciones (para el stock) y la etiqueta, y la etiqueta solo cuando aprietas el botón. No cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó). En `simular` no baja etiquetas.
 - **Sin puertos ni página.** Los tokens de Mercado Libre y del bot se guardan en el add-on (`/data` y sus opciones) y entran en los respaldos de Home Assistant, como tus otras contraseñas. El token del bot nunca sale en el registro.
 - **El bot solo te atiende a ti:** botones y comandos de cualquier otro chat se ignoran.
 - **Nextcloud:** usuario propio con contraseña de aplicación; solo ve si existe «Imprimir» y deja ahí la etiqueta. No crea carpetas, no borra y no sobrescribe.

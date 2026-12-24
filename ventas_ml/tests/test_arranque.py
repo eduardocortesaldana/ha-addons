@@ -73,8 +73,9 @@ def correr(tmp_path, supervisor, opciones, segundos=4):
 OPCIONES = {"modo": "probar", "ml_app_id": "1234567890123456", "ml_clave_secreta": "secreto",
             "ml_redirect_uri": "https://ejemplo.com/ml", "ml_pkce": True, "ml_autorizacion": "TG-viejo",
             "telegram_token": TOKEN, "telegram_chat": "123456789", "sonido": True, "nc_url": "", "nc_usuario": "",
-            "nc_clave": "", "nc_huella_sha256": "", "nc_carpeta": "Imprimir", "etiqueta_opciones": "horizontal doble cara",
-            "revisar_cada_min": 2, "zona_horaria": "America/Mexico_City"}
+            "nc_clave": "", "nc_huella_sha256": "", "nc_carpeta": "Imprimir",
+            "etiqueta_opciones": "horizontal doble cara", "revisar_cada_min": 2, "recordatorio_hora": "08:00",
+            "stock_minimo": 5, "zona_horaria": "America/Mexico_City"}
 
 
 def test_arranque_sin_autorizar(tmp_path, supervisor, monkeypatch):
