@@ -1,5 +1,6 @@
 """Mercado Libre: la autorización (OAuth con PKCE) y lo único que el add-on consulta: tu usuario, tus ventas recientes,
-cada envío y su etiqueta. No cambia nada en tu cuenta; lo único que Mercado Libre anota es que la etiqueta se descargó.
+cada envío y su etiqueta y, para avisar del stock, tus publicaciones. No cambia nada en tu cuenta; lo único que
+Mercado Libre anota es que la etiqueta se descargó.
 
 Los tokens viven en la memoria del add-on (/data). El de acceso dura 6 horas y se renueva solo un poco antes; cada
 renovación trae un refresh token nuevo y Mercado Libre solo acepta el último, así que se guarda en cuanto llega."""
@@ -20,6 +21,7 @@ log = logging.getLogger("ventas")
 API = "https://api.mercadolibre.com"
 MARGEN_RENOVAR = 600            # se renueva si al token de acceso le quedan menos de 10 minutos
 MAX_ETIQUETA = 20 * 1024 * 1024  # lo más que acepta el add-on Impresión
+ID_PUBLICACION = re.compile(r"^[A-Z]{2,4}\d{4,20}$")   # MLM3855757301
 
 
 class ErrorMl(RuntimeError):
@@ -32,6 +34,10 @@ class SinAutorizacion(ErrorMl):
 
 class EtiquetaNoLista(ErrorMl):
     """Mercado Libre todavía no entrega la etiqueta de ese envío."""
+
+
+class SinPermiso(ErrorMl):
+    """La app no tiene el permiso de esa parte de Mercado Libre (por ejemplo, el de publicaciones para ver el stock)."""
 
 
 def reto_de(verificador):
@@ -140,6 +146,10 @@ class MercadoLibre:
             raise
         log.info("Token de Mercado Libre renovado.")
 
+    def renovar(self):
+        """Pide un token de acceso nuevo ya (por si la app acaba de recibir un permiso y el token es de antes)."""
+        self._renovar()
+
     def _token(self):
         if not self.autorizado:
             raise SinAutorizacion("falta autorizar la app")
@@ -170,7 +180,7 @@ class MercadoLibre:
         if r.status_code == 401:
             raise SinAutorizacion("rechazó el token")
         if r.status_code == 403:
-            raise ErrorMl("no deja ver esto: revisa los permisos de la app en Mercado Libre (ventas y envíos)")
+            raise SinPermiso("no deja ver esto: revisa los permisos de la app en Mercado Libre")
         if r.status_code == 429:
             raise ErrorMl("pidió esperar (demasiadas consultas)")
         raise ErrorMl(f"respuesta {r.status_code} en {ruta}")
@@ -201,6 +211,31 @@ class MercadoLibre:
         d = self._json(f"/shipments/{int(envio_id)}", cabeceras={"x-format-new": "true"})
         if not isinstance(d, dict):
             raise ErrorMl("el envío no vino como se esperaba")
+        return d
+
+    def publicaciones(self, vendedor, maximo=1000):
+        """Los números de todas tus publicaciones (activas, pausadas y finalizadas). Pide el permiso de
+        publicaciones."""
+        ids, desde = [], 0
+        while desde < maximo:
+            d = self._json(f"/users/{int(vendedor)}/items/search", {"limit": 50, "offset": desde})
+            resultados = d.get("results") if isinstance(d, dict) else None
+            if not isinstance(resultados, list):
+                raise ErrorMl("la lista de publicaciones no vino como se esperaba")
+            ids += [x for x in resultados if isinstance(x, str) and ID_PUBLICACION.match(x) and x not in ids]
+            paginas = d.get("paging") if isinstance(d.get("paging"), dict) else {}
+            desde += 50
+            if not resultados or desde >= int(paginas.get("total") or 0):
+                break
+        return ids
+
+    def publicacion(self, item_id):
+        """Una publicación tuya: título, estado, piezas disponibles y variantes."""
+        if not ID_PUBLICACION.match(str(item_id)):
+            raise ErrorMl("ese no es un número de publicación")
+        d = self._json(f"/items/{item_id}")
+        if not isinstance(d, dict):
+            raise ErrorMl("la publicación no vino como se esperaba")
         return d
 
     def etiqueta(self, envio_id):

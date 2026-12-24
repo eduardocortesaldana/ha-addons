@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # la carpeta del 
 
 from ventas.config import Config, Lugar  # noqa: E402
 from ventas.estado import Estado  # noqa: E402
-from ventas.mercadolibre import ErrorMl, SinAutorizacion  # noqa: E402
+from ventas.mercadolibre import ErrorMl, SinAutorizacion, SinPermiso  # noqa: E402
 from ventas.nextcloud import AccesoNegado, FaltaCarpeta, YaExiste  # noqa: E402
 from ventas.servicio import Servicio  # noqa: E402
 
@@ -36,6 +36,16 @@ def envio(status="ready_to_ship", substatus="ready_to_print", tipo="cross_dockin
             "lead_time": {"estimated_handling_limit": {"date": limite}}}
 
 
+def publicacion(numero, titulo, cantidad, status="active", sub_status=(), variantes=None):
+    """Una publicación como la devuelve /items/…; variantes: [(id, "Blanco", cantidad), …]."""
+    item = {"id": numero, "title": titulo, "available_quantity": cantidad, "status": status,
+            "sub_status": list(sub_status), "variations": []}
+    for vid, valor, n in variantes or []:
+        item["variations"].append({"id": vid, "available_quantity": n,
+                                   "attribute_combinations": [{"name": "Color", "value_name": valor}]})
+    return item
+
+
 class MLFalso:
     def __init__(self):
         self.ordenes = []
@@ -46,6 +56,12 @@ class MLFalso:
         self.caido = None
         self.bajadas = []
         self.canjes = []
+        self.vistos = []         # los envíos por los que se preguntó, en orden
+        self.items = {}          # número de publicación -> publicación
+        self.consultadas = []    # las publicaciones por las que se preguntó, en orden
+        self.sin_permiso = False        # la app no tiene el permiso de publicaciones
+        self.permiso_al_renovar = False  # …pero un token nuevo ya lo trae
+        self.renovaciones = 0
 
     def _revisar(self):
         if self.sin_autorizacion:
@@ -53,12 +69,33 @@ class MLFalso:
         if self.caido:
             raise self.caido
 
+    def _revisar_publicaciones(self):
+        self._revisar()
+        if self.sin_permiso:
+            raise SinPermiso("no deja ver esto: revisa los permisos de la app en Mercado Libre")
+
+    def publicaciones(self, vendedor, maximo=1000):
+        self._revisar_publicaciones()
+        return list(self.items)
+
+    def publicacion(self, item_id):
+        self._revisar_publicaciones()
+        self.consultadas.append(item_id)
+        return dict(self.items[item_id])
+
+    def renovar(self):
+        self._revisar()
+        self.renovaciones += 1
+        if self.permiso_al_renovar:
+            self.sin_permiso = False
+
     def ventas(self, vendedor, limite=50):
         self._revisar()
         return [dict(o) for o in self.ordenes]
 
     def envio(self, envio_id):
         self._revisar()
+        self.vistos.append(envio_id)
         e = self.envios.get(envio_id)
         if e is None:
             raise ErrorMl("respuesta 404 en /shipments")
@@ -208,6 +245,13 @@ def mundo(tmp_path):
 
     def avanzar(minutos):
         m.ahora += minutos * 60
+
+    def a_las(hora, dia=21):
+        """Pone el reloj en ese día de diciembre de 2026 a esa hora («08:00»)."""
+        h, mi = (int(x) for x in hora.split(":"))
+        m.ahora = datetime(2026, 12, dia, h, mi, tzinfo=ZONA).timestamp()
+
+    m.a_las = a_las
 
     m.servicio = servicio
     m.avanzar = avanzar

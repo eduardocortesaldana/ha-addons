@@ -47,6 +47,12 @@ configuration:
   revisar_cada_min:
     name: Revisar cada (min)
     description: Cada cuántos minutos le pregunta a Mercado Libre por tus ventas.
+  recordatorio_hora:
+    name: Hora del recordatorio de despacho
+    description: A qué hora te llega cada mañana lo que hay que despachar ese día (por ejemplo 08:00). Vacío = sin recordatorio.
+  stock_minimo:
+    name: Avisar con este stock o menos
+    description: Te avisa cuando a una publicación le quedan estas piezas o menos, y cuando se agota. 0 = sin avisos de stock. Necesita el permiso «Publicación y sincronización» (Lectura) en tu app de Mercado Libre.
   zona_horaria:
     name: Zona horaria
-    description: Para la fecha de despacho de los avisos.
+    description: Para la fecha de despacho, la hora del recordatorio y las horas de los avisos.

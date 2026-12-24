@@ -295,6 +295,24 @@ def test_armar_avisa_lo_que_falta(cambio, mensaje):
         addon.armar({**BUENAS, **cambio})
 
 
+@pytest.mark.parametrize("escrita, queda", [("08:00", "08:00"), ("7:30", "07:30"), ("19.05", "19:05"), ("", ""),
+                                             (None, "")])
+def test_hora_del_recordatorio(escrita, queda):
+    assert addon.armar({**BUENAS, "recordatorio_hora": escrita}).recordatorio_hora == queda
+
+
+def test_recordatorio_y_stock_como_vienen_y_mal_escritos():
+    cfg = addon.armar(BUENAS)                # opciones de una versión anterior, sin las nuevas
+    assert cfg.recordatorio_hora == "08:00" and cfg.stock_minimo == 5
+    assert addon.armar({**BUENAS, "stock_minimo": 0}).stock_minimo == 0
+    assert addon.armar({**BUENAS, "stock_minimo": "12"}).stock_minimo == 12
+    for mala in ("24:00", "8", "a las 8", "08:60"):
+        with pytest.raises(ErrorConfig, match="recordatorio_hora va como 08:00"):
+            addon.armar({**BUENAS, "recordatorio_hora": mala})
+    with pytest.raises(ErrorConfig, match="stock_minimo es un número"):
+        addon.armar({**BUENAS, "stock_minimo": "cinco"})
+
+
 def test_armar_sin_nextcloud_ni_chat():
     cfg = addon.armar({**BUENAS, "nc_url": "", "telegram_chat": ""})
     assert cfg.nextcloud is None and cfg.lugar is None

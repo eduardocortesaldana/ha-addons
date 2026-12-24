@@ -18,6 +18,9 @@ MAX_PENDIENTES = 50
 MAX_TEXTO = 4096
 ESPERA_RECIBIR = 50            # segundos que Telegram espera algo nuevo antes de contestar vacío
 COMANDOS = [{"command": "ultimas", "description": "Tus últimas ventas y cómo va cada etiqueta"},
+            {"command": "despachos", "description": "Los paquetes que tienes por despachar"},
+            {"command": "stock", "description": "Cuántas piezas le quedan a cada publicación"},
+            {"command": "autorizar", "description": "Liga para autorizar otra vez en Mercado Libre"},
             {"command": "ayuda", "description": "Qué hace este bot"}]
 
 

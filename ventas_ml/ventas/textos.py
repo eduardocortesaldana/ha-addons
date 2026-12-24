@@ -97,8 +97,9 @@ def logistica(envio):
     return str(envio.get("logistic_type") or "")
 
 
-def limite_despacho(envio, zona):
-    """Hasta cuándo hay que despacharlo, según el envío; "" si no lo dice."""
+def _iso_despacho(envio):
+    """La fecha límite de despacho tal como la da el envío ("" si no la dice): estimated_handling_limit o, si
+    Mercado Libre retiene la etiqueta, el día en que la libera (buffering), que es el día de despacho."""
     if not isinstance(envio, dict):
         return ""
     for fuente in (envio.get("lead_time"), envio.get("shipping_option")):
@@ -106,11 +107,25 @@ def limite_despacho(envio, zona):
             continue
         for clave in ("estimated_handling_limit", "buffering"):
             d = fuente.get(clave)
-            if isinstance(d, dict) and d.get("date"):
-                texto = fecha_limite(d["date"], zona)
-                if texto:
-                    return texto
+            if isinstance(d, dict) and d.get("date") and _fecha(d["date"]) is not None:
+                return str(d["date"])
     return ""
+
+
+def limite_despacho(envio, zona):
+    """Hasta cuándo hay que despacharlo, según el envío; "" si no lo dice."""
+    return fecha_limite(_iso_despacho(envio), zona)
+
+
+def dia_despacho(envio, zona):
+    """El día límite de despacho como fecha (para saber si es hoy, ya pasó o falta); None si el envío no lo dice.
+    Igual que en fecha_limite: a medianoche es ese día tal cual; con hora, el día en la hora de la casa."""
+    dt = _fecha(_iso_despacho(envio))
+    if dt is None:
+        return None
+    if (dt.hour, dt.minute, dt.second) == (0, 0, 0):
+        return dt.date()
+    return dt.astimezone(zona).date()
 
 
 def _productos(v, con_sku=True):
@@ -236,3 +251,66 @@ def resumen_prueba(v, envio, zona):
             env += f" ({logistica(envio)})"
     titulo = limpiar(v.productos[0][0], 40) if v.productos else "?"
     return f"{cuando(v.fecha, zona)} · {estado} · {env} · {titulo}"
+
+
+def _que(v, largo=50):
+    """«Kit 3 Filtros… × 1» o, en un carrito, «Kit 3 Filtros… × 1 y 2 más»."""
+    if not v.productos:
+        return "Producto"
+    titulo, cantidad, _ = v.productos[0]
+    texto = f"{limpiar(titulo, largo)} × {cantidad}"
+    return texto if len(v.productos) == 1 else f"{texto} y {len(v.productos) - 1} más"
+
+
+def _paquetes(n):
+    return "1 paquete" if n == 1 else f"{n} paquetes"
+
+
+def aviso_despachos(hoy, atrasados, despues, sin_ver=0):
+    """El recordatorio de despacho. Cada lista trae (venta, día límite o None, cómo va su etiqueta). "" si no hay
+    nada que decir."""
+    def renglon(v, dia_limite, etiqueta, atrasado=False):
+        partes = [_que(v)]
+        if v.comprador:
+            partes.append(limpiar(v.comprador, 40))
+        if atrasado and dia_limite:
+            partes.append(f"era para el {dia(dia_limite)}")
+        partes.append(etiqueta)
+        return "• " + " · ".join(partes)
+
+    bloques = []
+    if hoy:
+        bloques.append([f"📦 Hoy despachas {_paquetes(len(hoy))}"] + [renglon(*x) for x in hoy])
+    if atrasados:
+        cabeza = f"⚠️ Atrasados: {len(atrasados)}" if hoy else f"⚠️ Tienes {_paquetes(len(atrasados))} sin despachar"
+        bloques.append([cabeza] + [renglon(*x, atrasado=True) for x in atrasados])
+    if despues:
+        por_dia = {}
+        for _, dia_limite, _ in despues:
+            por_dia[dia_limite] = por_dia.get(dia_limite, 0) + 1
+        con_fecha = sorted((d, n) for d, n in por_dia.items() if d is not None)
+        trozos = [f"{n} para el {dia(d)}" for d, n in con_fecha[:5]]
+        if len(con_fecha) > 5:
+            trozos.append(f"{sum(n for _, n in con_fecha[5:])} más adelante")
+        if por_dia.get(None):
+            trozos.append(f"{por_dia[None]} sin fecha")
+        bloques.append(["Después: " + ", ".join(trozos) + "."])
+    if sin_ver:
+        bloques.append([f"⚠️ No pude revisar {sin_ver} envío(s); míralos en Mercado Libre."])
+    return "\n\n".join("\n".join(b) for b in bloques)
+
+
+def nombre_publicacion(item, variante=None, largo=70):
+    """El título de la publicación y, si es una variante, lo que la distingue: «Filtro… (Blanco, 10 pulgadas)»."""
+    titulo = limpiar(item.get("title"), largo) or str(item.get("id") or "Publicación")
+    if not isinstance(variante, dict):
+        return titulo
+    valores = [limpiar(a.get("value_name"), 30) for a in variante.get("attribute_combinations") or []
+               if isinstance(a, dict) and a.get("value_name")]
+    return f"{titulo} ({', '.join(valores)})" if valores else titulo
+
+
+def renglon_stock(p):
+    """«• 3 — Kit 3 Filtros…» o «• agotada — …», para las listas de stock."""
+    cuanto = "agotada" if p.get("nivel") == "agotado" else str(p.get("cantidad"))
+    return f"• {cuanto} — {p.get('titulo')}"
