@@ -50,4 +50,5 @@ class Config:
     revisar_cada_min: int = 2
     recordatorio_hora: str = "08:00"             # el recordatorio de despacho de cada mañana ("" = sin recordatorio)
     stock_minimo: int = 5                        # avisa cuando a una publicación le queda esto o menos (0 = no avisa)
+    pieza_minima: int = 10                       # avisa cuando de una pieza en físico queda esto o menos (0 = no avisa)
     zona: ZoneInfo = field(default_factory=lambda: ZoneInfo("America/Mexico_City"))

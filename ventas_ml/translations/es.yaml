@@ -53,6 +53,9 @@ configuration:
   stock_minimo:
     name: Avisar con este stock o menos
     description: Te avisa cuando a una publicación le quedan estas piezas o menos, y cuando se agota. 0 = sin avisos de stock. Necesita el permiso «Publicación y sincronización» (Lectura) en tu app de Mercado Libre.
+  pieza_minima:
+    name: Avisar con estas piezas en físico o menos
+    description: Para las piezas que comparten varias publicaciones (las das de alta en el bot con /piezas). Te avisa cuando de una pieza te quedan estas o menos, y cuando se acaba. 0 = sin ese aviso. Cada pieza puede tener su propio número (/piezas polipropileno min 15).
   zona_horaria:
     name: Zona horaria
     description: Para la fecha de despacho, la hora del recordatorio y las horas de los avisos.

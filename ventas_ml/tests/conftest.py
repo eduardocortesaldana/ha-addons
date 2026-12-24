@@ -20,10 +20,10 @@ TITULO = "Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x10 Blanco"
 
 
 def orden(numero, envio=None, titulo=TITULO, cantidad=1, status="paid", fecha="2026-12-21T10:00:00.000-06:00",
-          sku="PRKPP2.5X10X5-3PK", comprador=("Ana", "Ruiz"), total=159.0):
+          sku="PRKPP2.5X10X5-3PK", comprador=("Ana", "Ruiz"), total=159.0, item="MLM1002"):
     """Una orden como la devuelve /orders/search."""
     return {"id": numero, "status": status, "date_created": fecha, "total_amount": total,
-            "order_items": [{"item": {"id": "MLM3855757301", "title": titulo, "seller_sku": sku},
+            "order_items": [{"item": {"id": item, "title": titulo, "seller_sku": sku},
                              "quantity": cantidad, "unit_price": total}],
             "buyer": {"id": 1, "nickname": "COMPRADOR1", "first_name": comprador[0], "last_name": comprador[1]},
             "shipping": {"id": envio} if envio else {}}

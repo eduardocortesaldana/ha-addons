@@ -20,6 +20,8 @@ ESPERA_RECIBIR = 50            # segundos que Telegram espera algo nuevo antes d
 COMANDOS = [{"command": "ultimas", "description": "Tus últimas ventas y cómo va cada etiqueta"},
             {"command": "despachos", "description": "Los paquetes que tienes por despachar"},
             {"command": "stock", "description": "Cuántas piezas le quedan a cada publicación"},
+            {"command": "piezas", "description": "Las piezas que tienes en físico y qué usa cada publicación"},
+            {"command": "receta", "description": "Corregir qué piezas usa una publicación"},
             {"command": "autorizar", "description": "Liga para autorizar otra vez en Mercado Libre"},
             {"command": "ayuda", "description": "Qué hace este bot"}]
 

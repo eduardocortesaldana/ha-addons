@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.4.0
+
+- **Piezas en físico:** para las piezas que comparten varias publicaciones (el filtro suelto, el kit de 3, el kit de 6). Le dices al bot cuántas tienes (`/piezas polipropileno 40`) y con cada venta descuenta las que usa esa publicación; si la venta se cancela antes de salir, las regresa. Lo que usa cada publicación sale de su título («Kit 3 Filtros Polipropileno» usa 3) y se corrige con `/receta`.
+- Avisa cuando una pieza baja a `pieza_minima` (como viene, 10) o se acaba, cuando una publicación sigue a la venta y ya no alcanzan las piezas para surtirla, y cuando tus publicaciones ofrecen más piezas de las que tienes. Solo avisa: no cambia el stock de tus publicaciones.
+- Comandos nuevos: `/piezas` (la cuenta y qué usa cada publicación; con algo después la cambia: `+50` al llegar mercancía, `-2` por una venta por fuera, `min 15`, `borrar`) y `/receta`.
+- Opción nueva `pieza_minima`. Sin piezas dadas de alta, todo sigue como en la 0.3.0.
+
 ## 0.3.0
 
 - **Recordatorio de despacho:** cada mañana, a la hora de `recordatorio_hora` (como viene, 8:00), te dice qué paquetes despachas ese día, cuáles van atrasados y cuáles siguen, con cómo va la etiqueta de cada uno. Solo llega si hay algo para hoy o atrasado. Cuenta también las ventas de antes de instalar el add-on.
