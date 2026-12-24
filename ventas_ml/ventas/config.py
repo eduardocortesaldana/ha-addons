@@ -12,7 +12,7 @@ class ErrorConfig(Exception):
 
 @dataclass(frozen=True)
 class Lugar:
-    """El chat de Telegram donde llegan los avisos; en un grupo con temas, un tema."""
+    """Tu chat con el bot «Ventas ML» (en un chat privado, tu número de usuario); en un grupo con temas, un tema."""
     chat: int
     tema: int = 0          # message_thread_id; 0 = sin tema (chat privado o grupo sin temas)
 
@@ -41,10 +41,11 @@ class Config:
     redirect_uri: str                            # la misma dirección https:// que pusiste en la app
     pkce: bool = True
     sitio_auth: str = SITIO_AUTORIZACION
+    telegram_token: str = ""                     # el del bot «Ventas ML», de BotFather
     lugar: Lugar = None                          # None = los avisos solo quedan en el registro
     sonido: bool = True                          # el aviso de venta nueva (y de cancelada) suena; lo demás no
     nextcloud: dict = None                       # url, usuario, clave, huella (None = sin Nextcloud: sin etiquetas)
     nc_carpeta: str = "Imprimir"
-    etiqueta_opciones: str = "horizontal doble cara"   # va entre corchetes en el nombre; Impresión lo lee de ahí
+    etiqueta_opciones: str = "horizontal doble cara"   # entre corchetes en el nombre (con «directo»): para Impresión
     revisar_cada_min: int = 2
     zona: ZoneInfo = field(default_factory=lambda: ZoneInfo("America/Mexico_City"))

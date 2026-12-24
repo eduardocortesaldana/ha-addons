@@ -1,7 +1,7 @@
 configuration:
   modo:
     name: Modo
-    description: "simular: revisa tus ventas y escribe en el registro qué avisaría y qué etiqueta dejaría, sin mandar nada. normal: trabaja. probar: manda a Telegram tus últimas ventas y cómo ve Nextcloud, y vuelve sola a simular."
+    description: "simular: revisa tus ventas y escribe en el registro qué avisaría, sin mandar avisos ni bajar etiquetas. normal: trabaja. probar: manda a Telegram tus últimas ventas, cómo ve Nextcloud y una hoja de prueba para imprimir, y vuelve sola a simular."
   ml_app_id:
     name: App ID de Mercado Libre
     description: El número de tu app en el portal de desarrolladores de Mercado Libre.
@@ -17,9 +17,12 @@ configuration:
   ml_autorizacion:
     name: Autorización (un solo uso)
     description: Después de abrir la liga que te llega por Telegram, pega aquí la dirección completa a la que te mandó Mercado Libre y reinicia el add-on. Se vacía sola.
+  telegram_token:
+    name: Token del bot de Telegram
+    description: El token que te dio BotFather al crear el bot «Ventas ML» (un número, dos puntos y unas 35 letras). Ese bot es solo para este add-on.
   telegram_chat:
     name: Chat de Telegram
-    description: Tu chat privado con el bot de Home Assistant (el mismo que va primero en Impresión), o chat/tema, o la liga de un tema. Vacío = solo el registro.
+    description: Tu chat con el bot «Ventas ML» (tu número de usuario de Telegram), o chat/tema para un tema de un grupo. Si no lo sabes, déjalo vacío, escríbele /start al bot y te contesta el número.
   sonido:
     name: Con sonido
     description: Si el aviso de venta nueva y el de venta cancelada suenan. Lo demás llega sin sonido.
@@ -39,8 +42,8 @@ configuration:
     name: Carpeta para imprimir
     description: La carpeta «Imprimir» que revisa Impresión, como la ve el usuario del add-on. El add-on nunca la crea.
   etiqueta_opciones:
-    name: Cómo llega la tarjeta
-    description: Lo que va entre corchetes en el nombre de la etiqueta para que la tarjeta de Impresión llegue ya marcada (horizontal doble cara; se puede agregar bn).
+    name: Cómo se imprime la etiqueta
+    description: Lo que va entre corchetes en el nombre de la etiqueta para Impresión (horizontal doble cara; se puede agregar bn). El add-on le agrega «directo» para que Impresión la imprima sin mandar su tarjeta.
   revisar_cada_min:
     name: Revisar cada (min)
     description: Cada cuántos minutos le pregunta a Mercado Libre por tus ventas.

@@ -1,8 +1,8 @@
 # Ventas Mercado Libre
 
-Te avisa por Telegram cada venta nueva de Mercado Libre y deja su etiqueta de envío en la carpeta «Imprimir» de Nextcloud. Ahí la recoge el add-on **Impresión**, que te manda su tarjeta: aprietas «🖨️ Imprimir» y sale en la impresora de la casa.
+Te avisa cada venta nueva de Mercado Libre por su propio bot de Telegram («Ventas ML»), con un botón **🖨️ Imprimir etiqueta**. Al apretarlo, el add-on baja la etiqueta de Mercado Libre y la deja en la carpeta «Imprimir» de Nextcloud. Ahí el add-on **Impresión** la imprime sin mandarte su tarjeta, y en el mismo mensaje del bot ves cómo va: imprimiendo, impresa o si a la impresora le falta papel.
 
-El add-on no expone nada: no abre puertos ni tiene página. Cada 2 minutos le pregunta a Mercado Libre por tus ventas recientes (no usa notificaciones de Mercado Libre, que necesitarían una dirección pública), avisa por la integración de Telegram de Home Assistant y deja la etiqueta en Nextcloud.
+El add-on no expone nada: no abre puertos ni tiene página. Cada 2 minutos le pregunta a Mercado Libre por tus ventas recientes (no usa notificaciones de Mercado Libre, que necesitarían una dirección pública). A Telegram también le pregunta qué apretaste, y escucha a Impresión por Home Assistant.
 
 ## Qué te llega
 
@@ -16,18 +16,42 @@ Total: $159.00
 Despacha a más tardar: mar 22 dic
 Venta #2000000000000001
 
-🏷️ Su etiqueta te llega aquí, con su tarjeta para imprimirla, en cuanto Mercado Libre la libere.
+🏷️ Etiqueta lista para imprimir.
+[🖨️ Imprimir etiqueta]
 ```
 
-- **La etiqueta:** en cuanto Mercado Libre la libera, el add-on la baja en PDF y la deja en «Imprimir» con un nombre como `ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara].pdf`. En unos 20 segundos te llega la tarjeta de Impresión ya marcada en **horizontal y doble cara** (lo de los corchetes): revisa y aprieta «Imprimir». Al imprimirse, Impresión la pasa a `Imprimir/Impresos` con la fecha.
-- Algunas etiquetas Mercado Libre las libera hasta el día de despacho: el aviso llega al vender y la tarjeta cuando la etiqueta ya existe.
+Al apretar el botón, el renglón de abajo cambia solo:
+
+- `📨 La mandé a la impresora a las 18:35. En Mercado Libre ya cuenta como impresa.`
+- `🖨️ Imprimiendo (2 págs · color · doble cara (vuelta por el lado corto) · horizontal)…`
+- `✅ Impresa a las 18:36.` con un botón **🔁 Reimprimir**.
+- Si algo sale mal: `⏳ No sale: la impresora no tiene papel.`, `❌ No se imprimió: …` (con **🔁 Volver a intentar**) o `⚠️ Impresión no me ha dicho nada…` si Impresión no contesta en 3 minutos.
+
+Otros casos:
+
+- **Mercado Libre todavía no libera la etiqueta** (por ejemplo, la retiene hasta el día de despacho): el aviso lo dice, con el día en que la libera si Mercado Libre lo sabe. Cuando sale, el botón aparece en el mismo aviso; si ya pasó más de una hora, te llega en un mensaje nuevo (sin sonido) para que lo veas.
+- **Si ya la imprimiste desde Mercado Libre**, el mensaje lo dice y queda un botón **🔁 Reimprimir aquí**.
 - **Un carrito** (varios productos con un solo envío) es un solo aviso y una sola etiqueta.
-- **Si la venta se cancela** después del aviso, te llega «❌ Se canceló una venta de Mercado Libre». Si ya te había mandado la etiqueta, te lo dice para que no la imprimas (o la tires).
-- **Si ya la imprimiste desde Mercado Libre** antes de que el add-on la bajara, no la vuelve a mandar.
-- Una venta de **Full** o sin envío de Mercado Libre trae su aviso, pero no etiqueta.
+- **Si la venta se cancela**, te llega «❌ Se canceló una venta de Mercado Libre» y el botón desaparece del aviso. Si ya la habías mandado a imprimir, te lo dice para que la tires.
+- Una venta de **Full** o sin envío de Mercado Libre trae su aviso, pero no botón.
 - El aviso de venta nueva (y el de cancelada) suena; lo demás llega sin sonido. Con `sonido` apagado, todo llega sin sonido.
 
-La primera vez que trabaja solo toma nota de las ventas que ya había (sin avisar ni mandar etiquetas): avisa de las que lleguen después. Una etiqueta que ya estaba pendiente al instalarlo, imprímela desde Mercado Libre.
+La primera vez que trabaja solo toma nota de las ventas que ya había (sin avisar): avisa de las que lleguen después.
+
+### Lo que ves en Mercado Libre
+
+Mercado Libre no sabe si una etiqueta salió en papel: la cuenta como impresa en cuanto alguien la baja. Por eso el add-on **no la baja hasta que aprietas el botón**: mientras tanto, en Mercado Libre la venta sigue con «Imprimir etiqueta», igual que siempre. Al apretarlo cambia a «Reimprimir», como si la hubieras impreso desde su página.
+
+### La fecha de despacho
+
+«Despacha a más tardar» sale del envío en Mercado Libre (`lead_time.estimated_handling_limit`): es el día en que tienes que dejar el paquete en la agencia (o en que pasa la colecta). Si viene sin hora, el aviso pone solo el día. Cuando Mercado Libre retiene una etiqueta (`buffered`), la fecha que trae es el día de despacho, y ese día la libera.
+
+### Comandos del bot
+
+- `/ultimas`: tus últimas 5 ventas, cómo va cada etiqueta y su fecha de despacho.
+- `/ayuda`: qué hace el bot.
+
+El bot solo atiende tu chat (el de `telegram_chat`); lo demás lo ignora.
 
 ## Antes de instalar
 
@@ -44,7 +68,19 @@ Mercado Libre pide una «aplicación» para dejar que un programa lea tus ventas
 7. **Tópicos y notificaciones:** ninguno, y la dirección de notificaciones vacía. El add-on no los usa.
 8. Acepta los términos y da **Solicitar validación**. Mercado Libre revisa la app: si la aprueba, aparece habilitada en el portal con su **App ID** (va en `ml_app_id`) y su **clave secreta** (va en `ml_clave_secreta`); si la rechaza, avisa por correo.
 
-### 2. Nextcloud
+### 2. El bot de Telegram
+
+El add-on tiene su propio bot, aparte del de Home Assistant, así que las ventas llegan a un chat solo para ellas:
+
+1. En Telegram, abre **@BotFather** y mándale `/newbot`.
+2. Nombre: `Ventas ML`. Usuario: uno que termine en `bot`, por ejemplo `tutienda_ventas_ml_bot`.
+3. BotFather te contesta con el **token** del bot: va en `telegram_token`. No se lo pases a nadie: con él se puede usar el bot.
+4. Abre el chat con tu bot y aprieta **Iniciar** (si no, el bot no te puede escribir).
+5. En `telegram_chat` va tu número de usuario de Telegram. Si no lo sabes, déjalo vacío, arranca el add-on y escríbele `/start` al bot: te contesta el número.
+
+Ese token úsalo solo en este add-on: si otro programa lee los mensajes del mismo bot, se pelean por ellos (el registro lo dice).
+
+### 3. Nextcloud
 
 Como con Impresión, un usuario solo para este add-on:
 
@@ -54,17 +90,17 @@ Como con Impresión, un usuario solo para este add-on:
 
 Sin Nextcloud (`nc_url` vacío), el add-on solo avisa las ventas.
 
-### 3. Telegram
+### 4. Impresión 0.4.0 o más nueva
 
-En `telegram_chat` pon tu chat privado con el bot de Home Assistant: el mismo que va primero en `telegram_chats` de Impresión. Así el aviso de la venta y la tarjeta de su etiqueta llegan juntos.
+Las etiquetas llegan a «Imprimir» con `directo` entre los corchetes. Impresión las imprime sin tarjeta desde la versión 0.4.0 y avisa cómo van con eventos de Home Assistant. Con una versión anterior te mandaría su tarjeta, y el bot no sabría cómo terminó.
 
 ## La primera vez
 
 1. Instala el add-on, llena las opciones y arráncalo en **`simular`** (como viene).
 2. Te llega por Telegram la **liga para autorizar** (también queda en el registro). Ábrela, entra con la cuenta de la tienda y acepta. Mercado Libre te manda a tu dirección de redirección: **copia la dirección completa** de la barra (aunque la página no abra).
 3. Pégala en `ml_autorizacion`, guarda y **reinicia el add-on enseguida** (el código caduca en minutos). Te llega «✅ Ventas Mercado Libre quedó conectado a la cuenta …» y la opción se vacía sola.
-4. Pon `modo` = **`probar`** y reinicia: te manda a Telegram tus últimas ventas con el estado de cada envío, si ve la carpeta de Nextcloud y si Telegram funciona. Regresa solo a `simular`.
-5. En `simular` escribe en el registro qué avisaría y qué etiqueta dejaría, sin mandar nada ni bajar etiquetas. Cuando lo veas bien, pon **`normal`** y reinicia.
+4. Pon `modo` = **`probar`** y reinicia: te manda tus últimas ventas con el estado de cada envío, si ve la carpeta de Nextcloud y si Telegram funciona. Además te ofrece una **hoja de prueba**: aprieta su botón y sale una hoja de dos páginas por el mismo camino que las etiquetas (no toca nada en Mercado Libre). Regresa solo a `simular`.
+5. En `simular` escribe en el registro qué avisaría, sin mandar avisos ni bajar etiquetas. Cuando lo veas bien, pon **`normal`** y reinicia.
 
 Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cambió la clave o pasó mucho tiempo sin usarse), te llega otra liga: repite los pasos 2 y 3.
 
@@ -72,33 +108,39 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 
 | Opción | Qué es |
 |---|---|
-| `modo` | `simular` (como viene): revisa tus ventas y escribe en el registro qué avisaría y qué etiqueta dejaría, sin mandar nada. `normal`: trabaja. `probar`: manda a Telegram tus últimas ventas y cómo ve Nextcloud, y regresa sola a `simular`. |
+| `modo` | `simular` (como viene): revisa tus ventas y escribe en el registro qué avisaría, sin mandar avisos ni bajar etiquetas. `normal`: trabaja. `probar`: manda a Telegram tus últimas ventas, cómo ve Nextcloud y la hoja de prueba, y regresa sola a `simular`. |
 | `ml_app_id`, `ml_clave_secreta` | El App ID y la clave secreta de tu app en Mercado Libre. |
 | `ml_redirect_uri` | La dirección `https://` de redirección, igual que en la app. |
 | `ml_pkce` | Encendido si la app tiene PKCE (recomendado). |
 | `ml_autorizacion` | Solo para autorizar: pega aquí la dirección a la que te mandó Mercado Libre y reinicia. Se vacía sola. |
-| `telegram_chat` | Tu chat privado con el bot de Home Assistant (o `chat/tema`, o la liga de un tema). Vacío = los avisos solo quedan en el registro. |
+| `telegram_token` | El token del bot «Ventas ML», de BotFather. |
+| `telegram_chat` | Tu número de usuario de Telegram (tu chat con el bot), o `chat/tema` para un tema de un grupo donde esté el bot. Vacío = los avisos solo quedan en el registro, y el bot contesta tu número a `/start`. |
 | `sonido` | Si el aviso de venta nueva y el de cancelada suenan. |
-| `nc_url`, `nc_usuario`, `nc_clave` | Nextcloud, el usuario del add-on y su contraseña de aplicación. Sin `nc_url`, no manda etiquetas. |
+| `nc_url`, `nc_usuario`, `nc_clave` | Nextcloud, el usuario del add-on y su contraseña de aplicación. Sin `nc_url`, no hay botón para imprimir. |
 | `nc_huella_sha256` | Solo con un certificado propio (autofirmado). Con Let's Encrypt, vacía. |
 | `nc_carpeta` | La carpeta compartida, como la ve el usuario del add-on (`Imprimir`). El add-on nunca la crea. |
-| `etiqueta_opciones` | Cómo quieres que llegue marcada la tarjeta de Impresión: va entre corchetes en el nombre del archivo. Como viene: `horizontal doble cara`. Se le puede agregar, por ejemplo, `bn`. |
+| `etiqueta_opciones` | Cómo se imprime la etiqueta: va entre corchetes en el nombre del archivo, para Impresión. Como viene: `horizontal doble cara`. Se le puede agregar, por ejemplo, `bn`. El add-on le agrega `directo`. |
 | `revisar_cada_min` | Cada cuántos minutos le pregunta a Mercado Libre. |
-| `zona_horaria` | Para la fecha de despacho de los avisos. |
+| `zona_horaria` | Para la fecha de despacho y las horas de los avisos. |
 
 ## Si algo falla
 
 - **No llega nada después de autorizar:** pon `probar` y reinicia; el mensaje dice qué ve de Mercado Libre, de Nextcloud y si Telegram funciona.
+- **«Telegram no acepta el token del bot»** en el registro: revisa `telegram_token` (cópialo otra vez del chat con BotFather).
+- **«Otro programa está leyendo los mensajes de este bot»:** ese token está en otro lado (otro add-on o un programa tuyo). Usa un bot solo para este add-on.
 - **«no pude usar lo que pegaste en ml_autorizacion»:** el código caducó o ya se usó, o pegaste la dirección de una liga anterior. Te llega una liga nueva: úsala y reinicia enseguida.
-- **«no encuentro la carpeta «Imprimir»»:** se dejó de compartir con el usuario del add-on. Las etiquetas esperan y se mandan en cuanto vuelva (avisa una vez al día).
-- **«no he podido revisar tus ventas»** o **«no he podido dejar etiquetas en Nextcloud»:** avisa si lleva más de media hora fallando, y avisa también cuando se arregla.
-- **«no puedo bajar la etiqueta de la venta …»:** Mercado Libre no la entrega; si urge, imprímela desde Mercado Libre. El add-on lo sigue intentando.
-- **La etiqueta llega pero la tarjeta no:** revisa que Impresión esté en `normal` y con Nextcloud y su chat configurados.
+- **«Mercado Libre no me dio la etiqueta»:** Mercado Libre no la entregó en ese momento. Aprieta otra vez en un rato o imprímela desde Mercado Libre.
+- **«No pude dejarla en Nextcloud»:** el mensaje dice por qué (la carpeta se dejó de compartir, la contraseña de aplicación cambió o Nextcloud no contestó). Arréglalo y aprieta **Volver a intentar**.
+- **«Impresión no me ha dicho nada»:** revisa que Impresión esté prendido, en `normal` y en la versión 0.4.0 o más nueva. El archivo sigue en «Imprimir»: Impresión lo imprime en cuanto vuelva.
+- **«Me acabo de reiniciar: si todavía la quieres, apriétalo otra vez»:** apretaste un botón mientras el add-on estaba apagado o arrancando; por si acaso no imprime algo que pediste hace rato.
+- **«no he podido revisar tus ventas»:** avisa si lleva más de media hora fallando, y avisa también cuando se arregla.
 
 ## Seguridad
 
-- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos y la etiqueta; no cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó). En `simular` no baja etiquetas.
-- **Sin puertos ni página.** Los tokens de Mercado Libre se guardan en la memoria del add-on (`/data`, con permiso solo para el add-on) y entran en los respaldos de Home Assistant, como tus otras contraseñas.
+- **Solo lee:** del lado de Mercado Libre consulta tu usuario, tus ventas, sus envíos y la etiqueta, y la etiqueta solo cuando aprietas el botón. No cambia nada en tu cuenta (Mercado Libre solo anota que la etiqueta se descargó). En `simular` no baja etiquetas.
+- **Sin puertos ni página.** Los tokens de Mercado Libre y del bot se guardan en el add-on (`/data` y sus opciones) y entran en los respaldos de Home Assistant, como tus otras contraseñas. El token del bot nunca sale en el registro.
+- **El bot solo te atiende a ti:** botones y comandos de cualquier otro chat se ignoran.
 - **Nextcloud:** usuario propio con contraseña de aplicación; solo ve si existe «Imprimir» y deja ahí la etiqueta. No crea carpetas, no borra y no sobrescribe.
+- **Los avisos de Impresión no llevan nombres:** cada etiqueta se reconoce por un número sacado de su nombre.
 - **Registro sin datos:** en el registro del add-on van números de orden y de envío, nunca nombres (salvo en `simular`, que escribe el aviso completo que mandaría).
 - Corre como un usuario sin privilegios.

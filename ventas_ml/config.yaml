@@ -1,7 +1,7 @@
 name: Ventas Mercado Libre
-version: "0.1.0"
+version: "0.2.0"
 slug: ventas_ml
-description: Avisa por Telegram cada venta nueva de Mercado Libre y deja su etiqueta en la carpeta «Imprimir» de Nextcloud, para imprimirla con un toque
+description: Avisa por su propio bot de Telegram cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta en la impresora de la casa
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/ventas_ml
 arch:
   - amd64
@@ -17,6 +17,7 @@ options:
   ml_redirect_uri: ""
   ml_pkce: true
   ml_autorizacion: ""
+  telegram_token: ""
   telegram_chat: ""
   sonido: true
   nc_url: ""
@@ -34,6 +35,7 @@ schema:
   ml_redirect_uri: str
   ml_pkce: bool
   ml_autorizacion: str?
+  telegram_token: password
   telegram_chat: str?
   sonido: bool
   nc_url: str?

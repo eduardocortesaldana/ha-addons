@@ -1,6 +1,10 @@
 """Lo que hace el add-on con cada archivo, venga de Telegram o de la carpeta «Imprimir» de Nextcloud: revisarlo,
 mandar una tarjeta con botones para escoger cómo imprimirlo, mandarlo a la impresora cuando se aprieta
-«Imprimir» y avisar cómo terminó. En los registros nunca van nombres de archivo ni textos: solo números."""
+«Imprimir» y avisar cómo terminó. En los registros nunca van nombres de archivo ni textos: solo números.
+
+Un archivo de Nextcloud con «directo» entre los corchetes no lleva tarjeta (quien lo dejó ya preguntó): se imprime
+enseguida y cómo va sale como evento `impresion_aviso` de Home Assistant, con un número que lo identifica y sin su
+nombre, en vez de mensajes de Telegram."""
 import logging
 import os
 import re
@@ -30,7 +34,8 @@ SEG_SUBIENDO = 15             # en Nextcloud, un archivo más reciente que esto 
 MAX_FALLAS_CUPS = 100         # preguntas seguidas sin respuesta de CUPS (unos 5 min) antes de dar un trabajo por perdido
 NO_TIPO = ("solo imprimo PDF, JPG y PNG (un Word o un Excel, guárdalo como PDF; una foto de iPhone, "
            "mándala como foto)")
-CAMPOS_ORIGEN = ("origen", "chat", "tema", "msg")
+CAMPOS_ORIGEN = ("origen", "chat", "tema", "msg", "aviso")   # aviso: el número de un archivo «directo»
+EVENTO = "impresion_aviso"    # cómo va un archivo «directo»: {"id", "estado", "detalle"?, "simulacion"?}
 ETIQUETA_ORIENTACION = {"auto": "🔄 Orientación: automática", "vertical": "↕️ Orientación: vertical",
                         "horizontal": "↔️ Orientación: horizontal"}
 ORIENTACION_DICHA = {"auto": "automática", "vertical": "vertical", "horizontal": "horizontal"}
@@ -120,6 +125,22 @@ class Servicio:
         return {"origen": "nextcloud", "chat": lugar.chat if lugar else None, "tema": lugar.tema if lugar else 0,
                 "msg": None}
 
+    def _avisar_directo(self, origen, estado, detalle=""):
+        """Cómo va un archivo «directo» (sin tarjeta ni mensajes): como evento de Home Assistant, para el add-on que
+        lo dejó. Estados: imprimiendo, esperando, impreso, cancelado, fallo, rechazado, perdido y simulado."""
+        if origen.get("origen") != "directo" or not origen.get("aviso"):
+            return
+        datos = {"id": origen["aviso"], "estado": estado}
+        if detalle:
+            datos["detalle"] = str(detalle)[:300]
+        if self.simular:
+            datos["simulacion"] = True
+        try:
+            self.ha.evento(EVENTO, datos)
+            log.info("Aviso «%s» de un archivo directo.", estado)
+        except ErrorHa as e:
+            log.warning("No pude avisar cómo va un archivo directo: %s", e)
+
     def _aviso_diario(self, clave, texto):
         hoy = datetime.fromtimestamp(self.reloj(), self.cfg.zona).date().isoformat()
         meta = self.estado.d["meta"]
@@ -166,6 +187,7 @@ class Servicio:
         if self.simular:
             self._editar(origen, numero_msg, f"🧪 Simulación: imprimiría {etiqueta} — {res}. "
                                              "No mandé nada a la impresora.")
+            self._avisar_directo(origen, "simulado", res)
             return None
         ruta = prep.ruta
         try:
@@ -192,6 +214,7 @@ class Servicio:
             "msg_estado": numero_msg, "inicio": self.reloj(), **(extra or {})}
         self.estado.guardar()
         log.info("Trabajo %s en la impresora (%s, %s página(s) en total).", numero, prep.tipo.upper(), prep.total)
+        self._avisar_directo(origen, "imprimiendo", res)
         return clave
 
     def _convertir(self, prep):
@@ -632,6 +655,7 @@ class Servicio:
             t["avisado"] = True
             cambio = True
             log.info("Trabajo %s detenido: %s.", t["cups"], ", ".join(probs))
+            self._avisar_directo(t, "esperando", ", ".join(probs))
         transcurrido = ahora - t["inicio"]
         atorado = probs or e["estado"] != 5
         if not t.get("cancelado_por") and ((atorado and transcurrido > limite) or transcurrido > 3 * limite):
@@ -660,22 +684,28 @@ class Servicio:
             else:
                 self._editar(t, numero, texto)
             log.info("Trabajo %s impreso.", t["cups"])
+            self._avisar_directo(t, "impreso", res)
         elif como == "perdido":
             texto = (f"⚠️ No sé si se imprimió completo {etiqueta}: perdí la cuenta del trabajo (se reinició el "
                      "add-on o su CUPS dejó de contestar). Revisa la impresora; si falta, vuelve a mandarlo.")
             self._reemplazar(t, numero, texto)
             log.info("Trabajo %s: se perdió su seguimiento (reinicio).", t.get("cups"))
+            self._avisar_directo(t, "perdido")
         else:
             if como == "cancelado" and t.get("cancelado_por") == "tu":
                 texto, nuevo = f"🚫 Cancelado {etiqueta}.", False
+                directo = ("cancelado", "lo cancelaste")
             elif como == "cancelado" and t.get("cancelado_por") == "tiempo":
                 texto, nuevo = (f"❌ No se imprimió {etiqueta}: la impresora no lo sacó en "
                                 f"{self.cfg.espera_max_min} min y lo cancelé."), True
+                directo = ("fallo", f"no salió en {self.cfg.espera_max_min} min y se canceló")
             elif como == "cancelado":
                 texto, nuevo = f"🚫 Se canceló {etiqueta} (desde la impresora).", True
+                directo = ("cancelado", "desde la impresora")
             else:
                 motivo = motivo_final((e or {}).get("razones")) or "la impresora o la conversión fallaron"
                 texto, nuevo = f"❌ No se imprimió {etiqueta}: {motivo}.", True
+                directo = ("fallo", motivo)
             if nc and not self.simular:
                 carpeta, _, nombre = nc.partition("/")
                 if self._nc_mover_a(carpeta, nombre, NO_IMPRESOS):
@@ -685,6 +715,7 @@ class Servicio:
             else:
                 self._editar(t, numero, texto)
             log.info("Trabajo %s terminó sin imprimirse (%s).", t["cups"], t.get("cancelado_por") or como)
+            self._avisar_directo(t, *directo)
         self.estado.d["trabajos"].pop(clave, None)
 
     # ------------------------------------------------------------------ arranque y prueba
@@ -798,8 +829,14 @@ class Servicio:
 
     def _de_nextcloud(self, nombre, info):
         """Lo revisa y manda su tarjeta; mientras, el archivo espera en «En espera» (así no se vuelve a anunciar).
-        Sin chat de Telegram no hay tarjeta: se imprime directo, con lo de siempre y lo de los corchetes."""
-        origen = self._origen_nc()
+        Sin chat de Telegram, o con «directo» entre los corchetes, no hay tarjeta: se imprime enseguida, con lo de
+        siempre y lo de los corchetes. Lo «directo» no manda mensajes: cómo va sale en eventos (_avisar_directo)."""
+        texto = archivos.opciones_del_nombre(nombre)
+        directo = archivos.pide_directo(texto)
+        if directo:
+            origen = {"origen": "directo", "chat": None, "tema": 0, "msg": None, "aviso": archivos.id_aviso(nombre)}
+        else:
+            origen = self._origen_nc()
         etiqueta = f"«{archivos.nombre_visible(nombre)}» (de Nextcloud)"
         declarado = archivos.tipo_declarado(nombre)
         problema = None
@@ -810,7 +847,6 @@ class Servicio:
         if problema:
             self._nc_rechazar("", nombre, origen, etiqueta, problema)
             return
-        texto = archivos.opciones_del_nombre(nombre)
         ruta = self._nc_bajar("", nombre, declarado)
         try:
             try:
@@ -820,7 +856,13 @@ class Servicio:
                 return
             o, nota = self._opciones_iniciales(texto, tipo, paginas)
             if origen.get("chat") is None:
-                prep = self._preparar(ruta, declarado, o)
+                try:
+                    prep = self._preparar(ruta, declarado, o)
+                    if directo and prep.total > self.cfg.max_paginas:
+                        raise Rechazo(f"son {prep.total} páginas y sin tarjeta imprimo hasta {self.cfg.max_paginas}")
+                except Rechazo as e:
+                    self._nc_rechazar("", nombre, origen, etiqueta, str(e))
+                    return
                 if self.simular:
                     self._mandar(origen, prep, etiqueta)
                 else:
@@ -846,6 +888,7 @@ class Servicio:
         if not self.simular and self._nc_mover_a(sub, nombre, NO_IMPRESOS):
             texto += f" Lo dejé en «{self.cfg.nc_carpeta}/{NO_IMPRESOS}»."
         self._editar(origen, numero_msg, texto)
+        self._avisar_directo(origen, "rechazado", motivo)
 
     def _nc_imprimir(self, sub, nombre, origen, prep, etiqueta, numero_msg=None):
         """Primero lo mueve a «Impresos» (así nunca se imprime dos veces) y luego lo manda; si la impresora no lo

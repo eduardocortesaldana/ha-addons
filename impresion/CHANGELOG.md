@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.4.0
+
+- **Sin tarjeta con `directo`:** un archivo de Nextcloud con `directo` entre los corchetes se imprime en cuanto aparece, sin tarjeta y sin mensajes. Cómo va (imprimiendo, esperando, impreso, falló…) sale como evento `impresion_aviso` de Home Assistant, sin el nombre del archivo. Lo usa Ventas Mercado Libre 0.2.0 cuando aprietas «🖨️ Imprimir» en su chat.
+- Un archivo de Nextcloud que no se puede preparar cuando no hay chat de Telegram ya no se reintenta para siempre: pasa a `No impresos`.
+
 ## 0.3.0
 
 - **Orientación en la tarjeta:** un botón cambia entre automática (como hasta ahora: lo acostado se gira para llenar la hoja), vertical (todo derecho, como se ve) y horizontal (todo acostado, girado a la izquierda). También se puede escribir `horizontal` o `vertical` en el comentario.

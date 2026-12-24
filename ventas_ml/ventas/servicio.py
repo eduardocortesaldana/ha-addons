@@ -1,6 +1,9 @@
-"""Lo que hace el add-on en cada vuelta: ver tus ventas recientes en Mercado Libre, avisar por Telegram las nuevas,
-dejar la etiqueta de cada envío en la carpeta «Imprimir» de Nextcloud (el add-on Impresión la recoge y te manda su
-tarjeta para imprimirla con un toque) y avisar si una venta ya avisada se cancela.
+"""Lo que hace el add-on: en cada vuelta ve tus ventas recientes en Mercado Libre y te avisa las nuevas por el bot
+«Ventas ML», con un botón para imprimir su etiqueta. La etiqueta se baja de Mercado Libre hasta que aprietas el
+botón (al bajarla, Mercado Libre ya la cuenta como impresa) y se deja en la carpeta «Imprimir» de Nextcloud con
+«directo» en el nombre: el add-on Impresión la imprime sin mandar su tarjeta y avisa cómo va con eventos de Home
+Assistant, que aquí cambian el mismo mensaje (imprimiendo, impresa, falta papel…). También avisa si una venta ya
+avisada se cancela, y atiende los comandos del bot.
 
 La primera vuelta solo toma nota de las ventas que ya había: avisa de las que lleguen después. En el registro van
 números (de orden y de envío), nunca nombres."""
@@ -11,7 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import textos
-from .mercadolibre import ErrorMl, EtiquetaNoLista, SinAutorizacion, leer_codigo, liga_autorizacion, pkce
+from .hoja import hoja_prueba
+from .mercadolibre import ErrorMl, SinAutorizacion, leer_codigo, liga_autorizacion, pkce
 from .nextcloud import AccesoNegado, FaltaCarpeta, YaExiste
 
 log = logging.getLogger("ventas")
@@ -19,12 +23,38 @@ log = logging.getLogger("ventas")
 DIAS_VENTANA = 30              # una orden más vieja que esto ya no es «nueva», aunque ya no tenga registro
 DIAS_GUARDAR = 45              # lo que se recuerda de cada envío se borra después de esto
 MIN_AVISAR_FALLA = 30          # minutos fallando seguido antes de avisar (una vez al día)
-VUELTAS_AVISAR_ETIQUETA = 30   # vueltas sin poder bajar una etiqueta que ya debería salir antes de avisar
 HORAS_LIGA = 24                # la liga para autorizar se cambia por una nueva después de esto
+MIN_MISMO_MENSAJE = 60         # si la etiqueta sale antes de esto, el botón aparece en el mismo aviso de la venta
+SEG_SIN_RESPUESTA = 180        # sin noticias de Impresión en este tiempo, se dice en la tarjeta
 FINALES = {"shipped", "delivered", "not_delivered", "cancelled"}
 # El envío ya pasó por la impresión: si la etiqueta no la bajé yo, la imprimiste desde Mercado Libre
 YA_IMPRESA = {"printed", "ready_for_pickup", "picked_up", "dropped_off", "in_hub", "in_packing_list",
               "ready_for_dispatch", "authorized_by_carrier", "in_warehouse"}
+
+# Cómo va la etiqueta de cada envío (reg["etiqueta"])
+VIGILAR = {"pendiente", "lista", "no_baja"}              # en cada vuelta se le pregunta a Mercado Libre por el envío
+EN_CURSO = {"bajando", "en_cola", "imprimiendo", "esperando"}
+BOTONES = {"lista": "🖨️ Imprimir etiqueta", "no_baja": "🖨️ Imprimir etiqueta",
+           "impresa": "🔁 Reimprimir", "perdido": "🔁 Reimprimir", "por_fuera": "🔁 Reimprimir aquí",
+           "fallo": "🔁 Volver a intentar", "rechazado": "🔁 Volver a intentar", "cancelado": "🔁 Volver a intentar",
+           "simulado": "🔁 Volver a intentar", "no_sube": "🔁 Volver a intentar", "interrumpido": "🔁 Volver a intentar"}
+# Los estados que avisa Impresión (eventos impresion_aviso) -> el de aquí
+DE_IMPRESION = {"imprimiendo": "imprimiendo", "esperando": "esperando", "impreso": "impresa", "fallo": "fallo",
+                "cancelado": "cancelado", "rechazado": "rechazado", "perdido": "perdido", "simulado": "simulado"}
+ENVIO_DICHO = {"shipped": "en camino", "delivered": "entregado", "not_delivered": "no entregado",
+               "cancelled": "cancelado"}
+CORTO = {"pendiente": "su etiqueta todavía no sale", "lista": "etiqueta por imprimir",
+         "no_baja": "etiqueta por imprimir", "bajando": "imprimiéndose", "en_cola": "imprimiéndose",
+         "imprimiendo": "imprimiéndose", "esperando": "no sale de la impresora", "impresa": "etiqueta impresa",
+         "por_fuera": "impresa desde Mercado Libre", "fallo": "no se imprimió", "rechazado": "no se imprimió",
+         "cancelado": "no se imprimió", "perdido": "¿se imprimió?", "simulado": "simulada",
+         "sin_respuesta": "Impresión no ha contestado", "no_sube": "no se imprimió", "interrumpido": "no se imprimió",
+         "no": "ya salió",
+         "full": "va desde Full", "sin_envio": "sin envío de Mercado Libre",
+         "sin_nextcloud": "imprímela desde Mercado Libre"}
+AYUDA = ("Aquí te llega cada venta nueva de Mercado Libre, con un botón para imprimir su etiqueta en la impresora "
+         "de la casa. Mientras no lo aprietes, en Mercado Libre sigue saliendo «Imprimir etiqueta». Si la venta se "
+         "cancela, también te aviso aquí.\n\n/ultimas: tus últimas ventas y cómo va cada etiqueta")
 
 
 @dataclass
@@ -204,6 +234,7 @@ class Servicio:
     def ciclo(self):
         """Una vuelta; True si pudo ver tus ventas."""
         self.tg.reintentar()
+        self._redibujar_pendientes()
         if not self.ml.autorizado:
             self.pedir_autorizacion()
             return False
@@ -231,11 +262,11 @@ class Servicio:
                 if v.fecha and v.fecha < viejas and v.clave not in self.envios:
                     continue
                 self._uno(self._atender, v.clave, v)
-            # etiquetas que siguen pendientes de ventas que ya no salen entre las recientes
+            # etiquetas por imprimir de ventas que ya no salen entre las recientes
             for clave, reg in list(self.envios.items()):
-                if (clave not in ventas and reg.get("etiqueta") == "pendiente" and not reg.get("cancelada")
+                if (clave not in ventas and reg.get("etiqueta") in VIGILAR and not reg.get("cancelada")
                         and reg.get("envio")):
-                    self._uno(self._etiqueta, clave, clave, reg)
+                    self._uno(self._vigilar, clave, clave, reg)
         except SinAutorizacion:
             self.pedir_autorizacion(vencida=True)
             self.estado.guardar()
@@ -269,25 +300,30 @@ class Servicio:
         if reg is None:
             if not v.pagada:
                 return          # sin pagar todavía, o cancelada antes de que te avisara: nada que hacer
+            if not v.envio:
+                etiqueta = "sin_envio"
+            else:
+                etiqueta = "sin_nextcloud" if self.nc is None else "pendiente"
             reg = self.envios[v.clave] = {
-                "ordenes": list(v.ordenes), "fecha": v.fecha or self.reloj(), "envio": v.envio,
-                "etiqueta": "pendiente" if v.envio else "sin_envio",
+                "ordenes": list(v.ordenes), "fecha": v.fecha or self.reloj(), "envio": v.envio, "etiqueta": etiqueta,
                 "archivo": textos.nombre_etiqueta(v, self.cfg.etiqueta_opciones)}
         elif reg.get("base"):
             return
         else:
             reg["ordenes"] = sorted(set(reg.get("ordenes") or []) | set(v.ordenes))
-        envio = None
-        if not reg.get("avisada"):
-            envio = self._envio(v.envio) if v.envio else None
-            self._avisar_venta(v, reg, envio)
         if v.cancelada:
             if reg.get("avisada") and not reg.get("cancelada"):
+                reg["cancelada"] = True
                 self._avisar_cancelada(v, reg)
-            reg["cancelada"] = True
+            reg["cancelada"] = True       # cancelada antes de que saliera el aviso: ya no se avisa
             return
-        if reg.get("etiqueta") == "pendiente":
-            self._etiqueta(v.clave, reg, envio)
+        if not reg.get("avisada"):
+            envio = self._envio(v.envio) if v.envio else None
+            if envio is not None:
+                self._vigilar(v.clave, reg, envio, avisada=False)
+            self._avisar_venta(v, reg, envio)
+        elif reg.get("etiqueta") in VIGILAR and v.envio:
+            self._vigilar(v.clave, reg)
 
     def _envio(self, envio_id):
         """El envío, o None si Mercado Libre no lo da ahora (se vuelve a pedir en la próxima vuelta)."""
@@ -300,95 +336,345 @@ class Servicio:
             return None
 
     def _avisar_venta(self, v, reg, envio):
-        if not v.envio:
-            nota = "🤝 No lleva envío de Mercado Libre: acuerda la entrega con el comprador."
-        elif textos.logistica(envio) == "fulfillment":
-            nota = "📦 Va desde Full: la manda Mercado Libre."
-        elif self.nc is None:
-            nota = "🏷️ Imprime su etiqueta desde Mercado Libre."
-        else:
-            nota = "🏷️ Su etiqueta te llega aquí, con su tarjeta para imprimirla, en cuanto Mercado Libre la libere."
-        texto = textos.aviso_venta(v, textos.limite_despacho(envio, self.cfg.zona), nota)
-        self.tg.enviar(texto, sonido=self.cfg.sonido)
-        reg["avisada"] = True
+        limite = textos.limite_despacho(envio, self.cfg.zona)
+        if limite:
+            reg["limite"] = limite
+        reg["texto"] = textos.aviso_venta(v, limite, "")
+        reg["resumen"] = textos.resumen_venta(v)
+        texto, botones = self._tarjeta(v.clave, reg)
+        numero = self.tg.enviar(texto, sonido=self.cfg.sonido, botones=botones, guardar=False)
+        if numero is None and self.tg.puede_mandar:
+            log.warning("No salió el aviso de la venta del envío %s; lo intento otra vez en la próxima vuelta.",
+                        v.clave)
+            return
+        reg.update(msg=numero, avisada=True, avisada_en=self.reloj())
         log.info("Venta nueva: orden(es) %s, envío %s.", ", ".join(map(str, v.ordenes)), v.envio or "-")
 
     def _avisar_cancelada(self, v, reg):
-        if reg.get("etiqueta") == "subida":
-            nota = "No la mandes. Ya te había mandado su etiqueta: no la imprimas y, si ya salió, tírala."
+        if reg.get("bajada"):
+            nota = "No la mandes. Ya habías mandado a imprimir su etiqueta: si ya salió, tírala."
         else:
-            nota = "No la mandes."
+            nota = "No la mandes ni imprimas su etiqueta."
         self.tg.enviar(textos.aviso_cancelada(v, nota), sonido=self.cfg.sonido)
+        if reg.get("msg"):
+            self._redibujar(v.clave, reg)
         log.info("Venta cancelada: envío %s.", v.clave)
 
-    def _etiqueta(self, clave, reg, envio=None):
-        """Baja la etiqueta en cuanto Mercado Libre la libera y la deja en «Imprimir» (una sola vez por envío)."""
+    def _vigilar(self, clave, reg, envio=None, avisada=True):
+        """Ve en Mercado Libre cómo va el envío de una etiqueta que todavía no se imprime: cuándo sale, si ya la
+        imprimiste desde ahí o si el envío ya no la necesita. Con avisada=False (antes del aviso) solo deja el
+        estado, para que el aviso salga ya con su botón."""
+        antes = reg.get("etiqueta")
         if self.nc is None:
             reg["etiqueta"] = "sin_nextcloud"
-            return
-        if envio is None:
-            envio = self._envio(reg["envio"])
+        else:
             if envio is None:
-                return
-        estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
-        if textos.logistica(envio) == "fulfillment":
-            reg["etiqueta"] = "full"
+                envio = self._envio(reg["envio"])
+                if envio is None:
+                    return
+            estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
+            limite = textos.limite_despacho(envio, self.cfg.zona)
+            if limite:
+                reg["limite"] = limite          # el día de dejarlo en la agencia (o de la colecta)
+            if textos.logistica(envio) == "fulfillment":
+                reg["etiqueta"] = "full"
+            elif estado in FINALES:
+                reg["etiqueta"], reg["detalle"] = "no", ENVIO_DICHO.get(estado, estado)
+                log.info("El envío %s ya está «%s» y su etiqueta no se imprimió aquí.", clave, estado)
+            elif estado != "ready_to_ship":
+                reg["libera"] = textos.libera(envio, self.cfg.zona)   # Mercado Libre todavía no la libera
+            elif sub in YA_IMPRESA and not reg.get("bajada"):
+                reg["etiqueta"] = "por_fuera"
+                log.info("La etiqueta del envío %s ya se imprimió desde Mercado Libre.", clave)
+            elif antes == "pendiente":
+                reg["etiqueta"] = "lista"
+        if not avisada or reg.get("etiqueta") == antes:
             return
-        if estado in FINALES:
-            reg["etiqueta"] = "no"      # ya salió (o se canceló el envío) sin que yo bajara su etiqueta
-            log.info("El envío %s ya está «%s»: no subo su etiqueta.", clave, estado)
+        if antes == "pendiente" and reg["etiqueta"] == "lista" and reg.get("msg") and \
+                self.reloj() - float(reg.get("avisada_en") or 0) > MIN_MISMO_MENSAJE * 60:
+            # ya pasó un rato desde el aviso: el botón llega en un mensaje nuevo, para que lo veas
+            self.tg.editar(reg["msg"], f"{reg['texto']}\n\n🏷️ Su etiqueta ya salió: te la mandé en otro mensaje.")
+            lineas = str(reg.get("resumen") or "").split("\n")
+            if reg.get("limite"):
+                lineas.insert(max(len(lineas) - 1, 0), f"Despacha a más tardar: {reg['limite']}")
+            reg["texto"] = "\n".join(["🏷️ Ya puedes imprimir la etiqueta"] + [x for x in lineas if x])
+            self._redibujar(clave, reg, nuevo=True)
             return
-        if estado != "ready_to_ship":
-            return                      # Mercado Libre todavía no la libera (pending, buffered…)
-        if sub in YA_IMPRESA and not reg.get("bajada"):
-            reg["etiqueta"] = "por_fuera"
-            log.info("La etiqueta del envío %s ya se imprimió desde Mercado Libre: no la subo.", clave)
-            return
-        if self.simular:
-            # En simulación no se baja: Mercado Libre la marcaría como impresa en tu cuenta
-            reg["etiqueta"] = "subida"
-            log.info("[simulación] Bajaría la etiqueta del envío %s y la dejaría en «%s».", clave, self.cfg.nc_carpeta)
-            return
-        try:
-            pdf = self.ml.etiqueta(reg["envio"])
-        except EtiquetaNoLista as e:
-            reg["fallas_etiqueta"] = int(reg.get("fallas_etiqueta") or 0) + 1
-            log.warning("La etiqueta del envío %s todavía no sale (%s).", clave, e)
-            if reg["fallas_etiqueta"] == VUELTAS_AVISAR_ETIQUETA:
-                self.tg.enviar(f"⚠️ Ventas Mercado Libre: desde hace un rato no puedo bajar la etiqueta de la venta "
-                               f"#{reg['ordenes'][0]}. Si urge, imprímela desde Mercado Libre; yo lo sigo intentando.")
-            return
-        reg["bajada"] = True            # a partir de aquí Mercado Libre la ve impresa: la repito si no alcanzo a subirla
-        nombre = reg.get("archivo") or f"ML {clave} [{textos.opciones_impresion(self.cfg.etiqueta_opciones)}].pdf"
-        try:
-            self.nc.subir(self.cfg.nc_carpeta, nombre, pdf)
-        except YaExiste:
-            log.info("La etiqueta del envío %s ya estaba en «%s».", clave, self.cfg.nc_carpeta)
-        except FaltaCarpeta:
-            self._aviso_diario("nc_falta", f"⚠️ Ventas Mercado Libre: no encuentro la carpeta «{self.cfg.nc_carpeta}» "
-                                           "en Nextcloud (¿se dejó de compartir con el usuario del add-on?). No la "
-                                           "creo; las etiquetas esperan y se mandan en cuanto vuelva.")
-            return
-        except AccesoNegado:
-            self._aviso_diario("nc_clave", "⚠️ Ventas Mercado Libre: Nextcloud rechazó el usuario o la contraseña del "
-                                           "add-on; revisa nc_usuario y nc_clave. Las etiquetas esperan.")
-            return
-        except Exception as e:  # noqa: BLE001
-            log.error("No pude dejar la etiqueta del envío %s en Nextcloud (la reintento): %s", clave, e)
-            self._falla("nc", f"⚠️ Ventas Mercado Libre: no he podido dejar etiquetas en Nextcloud ({e})")
-            return
-        self._sin_falla("nc", "✅ Ventas Mercado Libre: Nextcloud ya responde; las etiquetas siguen llegando.")
-        reg["etiqueta"] = "subida"
-        log.info("Etiqueta del envío %s en «%s» (%d KB).", clave, self.cfg.nc_carpeta, len(pdf) // 1024)
+        self._redibujar(clave, reg)
 
     def _podar(self):
         limite = self.reloj() - DIAS_GUARDAR * 86400
         for clave in [c for c, r in self.envios.items() if float(r.get("fecha") or 0) < limite]:
             del self.envios[clave]
 
-    # ------------------------------------------------------------------ probar
+    # ------------------------------------------------------------------ la tarjeta (el mensaje con el botón)
+    def _linea(self, reg, prueba=False):
+        """El renglón de abajo de la tarjeta: cómo va la etiqueta."""
+        e = reg.get("etiqueta") or reg.get("estado")
+        d = textos.limpiar(reg.get("detalle"), 200)
+        h = textos.hora(reg["hora"], self.cfg.zona) if reg.get("hora") else ""
+        carpeta = self.cfg.nc_carpeta
+        if reg.get("cancelada"):
+            return "🚫 Se canceló: no la mandes." + (" Si su etiqueta ya salió, tírala." if reg.get("bajada") else "")
+        lineas = {
+            "pendiente": ("🏷️ Mercado Libre todavía no libera la etiqueta"
+                          + (f" (la libera el {reg['libera']})" if reg.get("libera") else "")
+                          + "; te la mando aquí en cuanto salga."),
+            "lista": "🏷️ Etiqueta lista para imprimir.",
+            "no_baja": (f"❌ Mercado Libre no me dio la etiqueta ({d}). Intenta otra vez en un rato o imprímela "
+                        "desde Mercado Libre."),
+            "bajando": "⏳ Bajando la etiqueta de Mercado Libre…",
+            "en_cola": (f"📨 La mandé a la impresora a las {h}." if prueba else
+                        f"📨 La mandé a la impresora a las {h}. En Mercado Libre ya cuenta como impresa."),
+            "imprimiendo": f"🖨️ Imprimiendo ({d})…" if d else "🖨️ Imprimiendo…",
+            "esperando": f"⏳ No sale: la impresora {d}. Si no se arregla, Impresión la cancela en un rato.",
+            "impresa": (f"✅ Impresa a las {h}. Así van a salir las etiquetas." if prueba else
+                        f"✅ Impresa a las {h}."),
+            "fallo": f"❌ No se imprimió: {d}. Quedó en «{carpeta}/No impresos».",
+            "rechazado": f"❌ Impresión no la imprimió: {d}.",
+            "cancelado": f"🚫 Se canceló la impresión ({d})." if d else "🚫 Se canceló la impresión.",
+            "perdido": "⚠️ Impresión se reinició y no sé si salió completa: revisa la impresora.",
+            "simulado": "🧪 Impresión está en simulación: no salió nada.",
+            "sin_respuesta": ("⚠️ Impresión no me ha dicho nada. Revisa que esté prendido y en la versión 0.4.0 o más "
+                              f"nueva; el archivo sigue en «{carpeta}»."),
+            "no_sube": f"❌ No pude dejarla en Nextcloud ({d}).",
+            "interrumpido": "⚠️ Se interrumpió mientras la mandaba a imprimir: vuelve a intentarlo.",
+            "por_fuera": "🏷️ Ya la imprimiste desde Mercado Libre.",
+            "no": (f"📦 Ya no hay etiqueta que imprimir: el envío está {d}." if d else
+                   "📦 Ya no hay etiqueta que imprimir."),
+            "full": "📦 Va desde Full: la manda Mercado Libre.",
+            "sin_envio": "🤝 No lleva envío de Mercado Libre: acuerda la entrega con el comprador.",
+            "sin_nextcloud": "🏷️ Imprime su etiqueta desde Mercado Libre.",
+        }
+        return lineas.get(e, "")
+
+    def _tarjeta(self, clave, reg):
+        linea = self._linea(reg)
+        texto = f"{reg.get('texto') or ''}\n\n{linea}".strip() if linea else str(reg.get("texto") or "")
+        boton = None if reg.get("cancelada") else BOTONES.get(reg.get("etiqueta"))
+        return texto, ([(boton, f"imp:{clave}")] if boton else None)
+
+    def _redibujar(self, clave, reg, nuevo=False, sonido=False):
+        """Cambia la tarjeta de la venta; si ya no se puede (la borraste) o se pide nuevo, manda otra."""
+        texto, botones = self._tarjeta(clave, reg)
+        if not nuevo and reg.get("msg") and self.tg.editar(reg["msg"], texto, botones):
+            reg.pop("redibujar", None)
+            return
+        numero = self.tg.enviar(texto, sonido=sonido, botones=botones, guardar=False)
+        if numero:
+            reg["msg"] = numero
+            reg.pop("redibujar", None)
+        elif self.tg.puede_mandar:
+            reg["redibujar"] = True            # Telegram no contestó: se intenta en la próxima vuelta
+
+    def _redibujar_pendientes(self):
+        for clave, reg in self.envios.items():
+            if reg.get("redibujar"):
+                self._redibujar(clave, reg)
+
+    # ------------------------------------------------------------------ el botón «Imprimir»
+    def _imprimir(self, clave, cb):
+        reg = self.envios.get(clave)
+        if self.simular:
+            self.tg.contestar(cb, "Estoy en simulación: no bajo etiquetas.")
+            return
+        if reg is None or not reg.get("envio"):
+            self.tg.contestar(cb, "Ya no tengo esa venta (pasó mucho tiempo).")
+            return
+        if reg.get("cancelada"):
+            self.tg.contestar(cb, "Esa venta se canceló: no imprimo su etiqueta.")
+            self._redibujar(clave, reg)
+            return
+        if self.nc is None:
+            self.tg.contestar(cb, "Sin Nextcloud no puedo mandarla a imprimir.")
+            return
+        if reg.get("etiqueta") in EN_CURSO and self.reloj() - float(reg.get("hora") or 0) < SEG_SIN_RESPUESTA:
+            self.tg.contestar(cb, "Ya la estoy mandando a imprimir.")
+            return
+        self.tg.contestar(cb, "Bajando la etiqueta…")
+        self._cambiar(clave, reg, "bajando")
+        envio = self._envio(reg["envio"])
+        if envio is not None and str(envio.get("status") or "") in FINALES:
+            estado = str(envio.get("status"))
+            self._cambiar(clave, reg, "no", ENVIO_DICHO.get(estado, estado))
+            return
+        try:
+            pdf = self.ml.etiqueta(reg["envio"])
+        except SinAutorizacion:
+            self._cambiar(clave, reg, "no_baja", "ya no acepta la autorización del add-on")
+            self.pedir_autorizacion(vencida=True)
+            return
+        except ErrorMl as e:
+            log.warning("La etiqueta del envío %s no bajó (%s).", clave, e)
+            self._cambiar(clave, reg, "no_baja", str(e))
+            return
+        reg["bajada"] = True            # desde aquí Mercado Libre ya la cuenta como impresa
+        reg["veces"] = vez = int(reg.get("veces") or 0) + 1
+        base = reg.get("archivo") or f"ML {clave} [{textos.corchetes(self.cfg.etiqueta_opciones)}].pdf"
+        nombre = textos.nombre_vez(base, vez)
+        problema = self._subir(nombre, pdf)
+        if problema:
+            self._cambiar(clave, reg, "no_sube", problema)
+            return
+        reg["impresion"] = {"id": textos.id_aviso(nombre), "desde": self.reloj()}
+        self._cambiar(clave, reg, "en_cola")
+        log.info("Etiqueta del envío %s a «%s» (%d KB, vez %d).", clave, self.cfg.nc_carpeta, len(pdf) // 1024, vez)
+
+    def _subir(self, nombre, pdf):
+        """Deja el archivo en «Imprimir». None si quedó (o ya estaba); si no, qué pasó, para la tarjeta."""
+        try:
+            self.nc.subir(self.cfg.nc_carpeta, nombre, pdf)
+        except YaExiste:
+            log.info("Ese archivo ya estaba en «%s»: Impresión lo toma de ahí.", self.cfg.nc_carpeta)
+        except FaltaCarpeta:
+            return f"no encuentro la carpeta «{self.cfg.nc_carpeta}»; ¿se dejó de compartir con el usuario del add-on?"
+        except AccesoNegado:
+            return "rechazó el usuario o la contraseña del add-on; revisa nc_usuario y nc_clave"
+        except Exception as e:  # noqa: BLE001
+            log.error("No pude dejar un archivo en Nextcloud: %s", e)
+            return str(e)
+        return None
+
+    def _cambiar(self, clave, reg, estado, detalle=""):
+        reg.update(etiqueta=estado, detalle=detalle, hora=self.reloj())
+        self._redibujar(clave, reg)
+        self.estado.guardar()
+
+    # ------------------------------------------------------------------ lo que avisa Impresión
+    def aviso_impresion(self, d):
+        """Un evento impresion_aviso: {"id", "estado", "detalle"?}. Cambia la tarjeta de esa etiqueta."""
+        if not isinstance(d, dict):
+            return
+        aviso, estado = str(d.get("id") or ""), DE_IMPRESION.get(str(d.get("estado") or ""))
+        if not aviso or not estado:
+            return
+        detalle = textos.limpiar(d.get("detalle"), 200)
+        p = self.meta.get("prueba")
+        if isinstance(p, dict) and p.get("id") == aviso:
+            p.update(estado=estado, detalle=detalle, hora=self.reloj())
+            self._redibujar_prueba()
+            self.estado.guardar()
+            return
+        for envios in (self.estado.d["envios"], self.estado.d["envios_sim"]):
+            for clave, reg in envios.items():
+                if (reg.get("impresion") or {}).get("id") == aviso:
+                    reg.update(etiqueta=estado, detalle=detalle, hora=self.reloj())
+                    self._redibujar(clave, reg)
+                    self.estado.guardar()
+                    log.info("Impresión dice que la etiqueta del envío %s está «%s».", clave, estado)
+                    return
+        log.info("Llegó un aviso de Impresión de un archivo que no es de este add-on.")
+
+    def revisar_impresiones(self):
+        """Si Impresión no dice nada de una etiqueta en unos minutos, lo dice en la tarjeta."""
+        ahora = self.reloj()
+        cambio = False
+        for clave, reg in self.envios.items():
+            if ahora - float(reg.get("hora") or ahora) <= SEG_SIN_RESPUESTA:
+                continue
+            if reg.get("etiqueta") == "en_cola":
+                reg.update(etiqueta="sin_respuesta", hora=ahora)
+                self._redibujar(clave, reg)
+                cambio = True
+                log.warning("Impresión no ha avisado nada de la etiqueta del envío %s.", clave)
+            elif reg.get("etiqueta") == "bajando":      # el add-on se detuvo a la mitad: que se pueda volver a apretar
+                reg.update(etiqueta="interrumpido", hora=ahora)
+                self._redibujar(clave, reg)
+                cambio = True
+        p = self.meta.get("prueba")
+        if isinstance(p, dict) and p.get("estado") == "en_cola" and ahora - float(p.get("hora") or ahora) > \
+                SEG_SIN_RESPUESTA:
+            p.update(estado="sin_respuesta", hora=ahora)
+            self._redibujar_prueba()
+            cambio = True
+        if cambio:
+            self.estado.guardar()
+
+    # ------------------------------------------------------------------ Telegram: botones y comandos
+    def telegram(self, u, viejo=False):
+        """Una actualización de Telegram (un botón o un mensaje)."""
+        if isinstance(u.get("callback_query"), dict):
+            self._boton(u["callback_query"], viejo)
+        elif isinstance(u.get("message"), dict):
+            self._mensaje(u["message"])
+        if isinstance(u.get("update_id"), int):
+            self.meta["tg_desde"] = u["update_id"] + 1
+            self.estado.guardar()
+
+    def _es_mio(self, chat):
+        try:
+            return self.tg.chat is not None and int(chat) == int(self.tg.chat)
+        except (TypeError, ValueError):
+            return False
+
+    def _boton(self, cb, viejo):
+        cbid = cb.get("id")
+        chat = ((cb.get("message") or {}).get("chat") or {}).get("id")
+        if not self._es_mio(chat):
+            log.warning("Ignoré un botón de un chat que no es el configurado.")
+            self.tg.contestar(cbid, "")
+            return
+        if viejo:
+            # puede ser de cuando el add-on estaba apagado: mejor no imprimir algo que pediste hace rato
+            self.tg.contestar(cbid, "Me acabo de reiniciar: si todavía la quieres, apriétalo otra vez.")
+            return
+        dato = str(cb.get("data") or "")
+        if dato == "prueba":
+            self._imprimir_prueba(cbid)
+        elif dato.startswith("imp:"):
+            self._imprimir(dato[4:], cbid)
+        else:
+            self.tg.contestar(cbid, "")
+
+    def _mensaje(self, m):
+        chat = (m.get("chat") or {}).get("id")
+        texto = str(m.get("text") or "").strip()
+        comando = texto.split()[0].split("@")[0].lower() if texto.startswith("/") else ""
+        if not self._es_mio(chat):
+            if self.tg.chat is None and comando == "/start" and chat is not None:
+                self.tg.contestar_a(chat, f"Tu número de chat es {chat}. Ponlo en «Chat de Telegram» "
+                                          "(telegram_chat) en la configuración del add-on y reinícialo.",
+                                    tema=m.get("message_thread_id"))
+            else:
+                log.warning("Ignoré un mensaje de un chat que no es el configurado.")
+            return
+        if comando in ("/start", "/ayuda", "/help"):
+            self.tg.enviar(AYUDA, siempre=True)
+        elif comando == "/ultimas":
+            self.tg.enviar(self._ultimas(), siempre=True)
+        elif texto:
+            self.tg.enviar("No entiendo mensajes, solo los botones y los comandos.\n\n" + AYUDA, siempre=True)
+
+    def _ultimas(self):
+        if not self.ml.autorizado:
+            return "Todavía falta autorizarme en Mercado Libre: busca la liga que te mandé."
+        try:
+            ventas = sorted(agrupar(self.ml.ventas(self._vendedor(), limite=20)).values(), key=lambda x: x.fecha,
+                            reverse=True)[:5]
+        except ErrorMl as e:
+            return f"No pude ver tus ventas: {e}"
+        if not ventas:
+            return "No veo ventas recientes."
+        lineas = ["Tus últimas ventas:"]
+        for v in ventas:
+            reg = self.envios.get(v.clave) or self.estado.d["envios"].get(v.clave)
+            if v.cancelada:
+                como = "cancelada"
+            elif reg is None or reg.get("base"):
+                como = "de antes del add-on"
+            else:
+                como = CORTO.get(reg.get("etiqueta"), "?")
+                if reg.get("limite") and reg.get("etiqueta") not in ("no", "full", "sin_envio"):
+                    como += f" · despacha a más tardar {reg['limite']}"
+            titulo = textos.limpiar(v.productos[0][0], 40) if v.productos else "?"
+            piezas = sum(c for _, c, _ in v.productos) or 1
+            lineas.append(f"• {textos.cuando(v.fecha, self.cfg.zona)} · {titulo} × {piezas} · {como}")
+        return "\n".join(lineas)
+
+    # ------------------------------------------------------------------ probar y la hoja de prueba
     def probar(self):
-        """Revisa Mercado Libre, Nextcloud y Telegram, y manda el resultado a tu chat (aun en simulación)."""
+        """Revisa Mercado Libre, Nextcloud y Telegram, y manda el resultado a tu chat (aun en simulación). Con
+        Nextcloud, además ofrece imprimir una hoja de prueba con el mismo camino que las etiquetas."""
         lineas = ["🧪 Ventas Mercado Libre: prueba"]
         if not self.ml.autorizado:
             lineas.append("Mercado Libre: falta autorizarlo (te mando la liga en otro mensaje).")
@@ -406,6 +692,7 @@ class Servicio:
                 lineas.append("Mercado Libre: ❌ ya no acepta la autorización (te mando la liga para renovarla).")
             except ErrorMl as e:
                 lineas.append(f"Mercado Libre: ❌ {e}")
+        ve = False
         if self.nc is None:
             lineas.append("Nextcloud: sin configurar; las etiquetas no se mandan a imprimir.")
         else:
@@ -416,5 +703,49 @@ class Servicio:
                 lineas.append(f"Nextcloud: ❌ {e}")
         lineas.append("Telegram: si lees esto, funciona.")
         self.tg.enviar("\n".join(lineas), siempre=True)
+        if ve:
+            self.meta["prueba"] = {"estado": "ofrecida"}
+            texto, botones = self._tarjeta_prueba()
+            self.meta["prueba"]["msg"] = self.tg.enviar(texto, botones=botones, siempre=True)
+            self.estado.guardar()
         if not self.ml.autorizado:
             self.pedir_autorizacion(forzar=True)
+
+    def _tarjeta_prueba(self):
+        p = self.meta.get("prueba") or {}
+        cabeza = "🧪 Hoja de prueba"
+        if p.get("estado") == "ofrecida":
+            texto = (f"{cabeza}\nAprieta el botón y mando a Impresión una hoja de dos páginas por el mismo camino que "
+                     f"las etiquetas ({self.cfg.etiqueta_opciones or 'como venga en Impresión'}). Aquí te digo cómo "
+                     "sale. No toca nada en Mercado Libre.")
+            return texto, [("🖨️ Imprimir hoja de prueba", "prueba")]
+        texto = f"{cabeza}\n\n{self._linea(p, prueba=True)}".strip()
+        en_curso = p.get("estado") in EN_CURSO or p.get("estado") == "sin_respuesta"
+        return texto, (None if en_curso else [("🔁 Otra vez", "prueba")])
+
+    def _redibujar_prueba(self):
+        p = self.meta.get("prueba") or {}
+        texto, botones = self._tarjeta_prueba()
+        if p.get("msg") and self.tg.editar(p["msg"], texto, botones):
+            return
+        p["msg"] = self.tg.enviar(texto, botones=botones, siempre=True)
+
+    def _imprimir_prueba(self, cb):
+        p = self.meta.get("prueba")
+        if not isinstance(p, dict) or self.nc is None:
+            self.tg.contestar(cb, "Esa prueba ya no está; pon el modo probar otra vez.")
+            return
+        if p.get("estado") in EN_CURSO and self.reloj() - float(p.get("hora") or 0) < SEG_SIN_RESPUESTA:
+            self.tg.contestar(cb, "Ya la mandé; aquí te digo cómo sale.")
+            return
+        self.tg.contestar(cb, "Mandando la hoja de prueba…")
+        ahora = datetime.fromtimestamp(self.reloj(), self.cfg.zona)
+        nombre = f"Prueba Ventas ML {ahora:%Y-%m-%d %H.%M.%S} [{textos.corchetes(self.cfg.etiqueta_opciones)}].pdf"
+        problema = self._subir(nombre, hoja_prueba(textos.dia_hora(ahora), self.cfg.etiqueta_opciones))
+        if problema:
+            p.update(estado="no_sube", detalle=problema, hora=self.reloj())
+        else:
+            p.update(estado="en_cola", detalle="", hora=self.reloj(), id=textos.id_aviso(nombre))
+            log.info("Hoja de prueba a «%s».", self.cfg.nc_carpeta)
+        self._redibujar_prueba()
+        self.estado.guardar()

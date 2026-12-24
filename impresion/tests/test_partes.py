@@ -265,3 +265,39 @@ def test_ha_manda_botones_en_renglones(monkeypatch):
     url, datos = enviados[-1]
     assert url.endswith("/api/services/telegram_bot/edit_message")
     assert datos["inline_keyboard"] == [[["Cancelar", "/impr_cancelar x"]]] and datos["message_id"] == 55
+
+
+def test_ha_dispara_eventos(monkeypatch):
+    from impresion import ha as modulo
+    enviados = []
+
+    class Resp:
+        ok, status_code, text = True, 200, ""
+
+    def post(url, timeout, json, headers):
+        enviados.append((url, json, headers))
+        return Resp()
+    monkeypatch.setattr(modulo.requests, "post", post)
+    modulo.Ha("http://supervisor/core", "t").evento("impresion_aviso", {"id": "abc", "estado": "impreso"})
+    assert enviados == [("http://supervisor/core/api/events/impresion_aviso", {"id": "abc", "estado": "impreso"},
+                         {"Authorization": "Bearer t"})]
+    with pytest.raises(modulo.ErrorHa):
+        modulo.Ha("http://supervisor/core", "").evento("impresion_aviso", {})
+
+
+# ---------------------------------------------------------------- «directo»
+def test_pide_directo():
+    from impresion.archivos import opciones_del_nombre, pide_directo
+    assert pide_directo(opciones_del_nombre("ML Kit - Ana - 1 [horizontal doble cara directo].pdf"))
+    assert pide_directo("Directo bn")
+    assert not pide_directo(opciones_del_nombre("Reporte del directorio [bn].pdf"))
+    assert not pide_directo(opciones_del_nombre("Pedido directo.pdf"))       # fuera de los corchetes no cuenta
+    assert not pide_directo("")
+
+
+def test_id_aviso_igual_en_nfc_y_nfd():
+    import unicodedata
+    from impresion.archivos import id_aviso
+    nombre = "ML Sal x1 - José Peña - 4 [directo].pdf"
+    assert id_aviso(nombre) == id_aviso(unicodedata.normalize("NFD", nombre))
+    assert len(id_aviso(nombre)) == 16 and id_aviso(nombre) != id_aviso("otro.pdf")

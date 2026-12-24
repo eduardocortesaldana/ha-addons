@@ -44,7 +44,7 @@ def test_logistica_en_los_dos_formatos():
 def test_nombre_de_la_etiqueta_limpio():
     v = venta(titulo="Filtro 10\" [nuevo] / carbón: block*", comprador="Ana / Ruiz [x]")
     assert textos.nombre_etiqueta(v, "horizontal doble cara") == \
-        "ML Filtro 10 nuevo carbón block x1 - Ana Ruiz x - 700 [horizontal doble cara].pdf"
+        "ML Filtro 10 nuevo carbón block x1 - Ana Ruiz x - 700 [horizontal doble cara directo].pdf"
 
 
 def test_nombre_de_la_etiqueta_corta_entre_palabras():
@@ -55,14 +55,14 @@ def test_nombre_de_la_etiqueta_corta_entre_palabras():
 def test_opciones_sin_corchetes():
     v = venta()
     assert textos.nombre_etiqueta(v, "horizontal] [doble cara") == \
-        "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara].pdf"
-    assert textos.nombre_etiqueta(v, "") == "ML Filtro x1 - Ana Ruiz - 700.pdf"
+        "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara directo].pdf"
+    assert textos.nombre_etiqueta(v, "") == "ML Filtro x1 - Ana Ruiz - 700 [directo].pdf"
 
 
 def test_sin_comprador_ni_envio():
     v = venta(comprador="", envio=None, ordenes=(9,))
     v.envio = None
-    assert textos.nombre_etiqueta(v, "bn") == "ML Filtro x1 - 9 [bn].pdf"
+    assert textos.nombre_etiqueta(v, "bn") == "ML Filtro x1 - 9 [bn directo].pdf"
 
 
 def test_limpiar_quita_control_y_recorta():
@@ -85,3 +85,42 @@ def test_agrupar_por_envio_con_apodo_si_no_hay_nombre():
     assert v.comprador == "COMPRA1" and v.total == 15.0 and v.pagada and not v.cancelada
     assert v.fecha == textos.segundos("2026-12-21T09:00:00.000-06:00")
     assert ventas["orden-3"].cancelada and ventas["orden-3"].envio is None
+
+
+def test_nombre_de_cada_vez():
+    nombre = "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara directo].pdf"
+    assert textos.nombre_vez(nombre, 1) == nombre
+    assert textos.nombre_vez(nombre, 3) == "ML Filtro x1 - Ana Ruiz - 700 (3) [horizontal doble cara directo].pdf"
+    assert textos.nombre_vez("ML 700.pdf", 2) == "ML 700 (2).pdf"
+
+
+def test_id_aviso_como_el_de_impresion():
+    import hashlib
+    import importlib.util
+    import unicodedata
+    from pathlib import Path
+
+    nombres = ["ML Sal x1 - José Peña - 4 [directo].pdf", unicodedata.normalize("NFD", "ML Ñandú - 5 [directo].pdf")]
+    for n in nombres:
+        esperado = hashlib.sha256(unicodedata.normalize("NFC", n).encode()).hexdigest()[:16]
+        assert textos.id_aviso(n) == esperado
+    impresion = Path(__file__).resolve().parents[2] / "impresion" / "impresion" / "archivos.py"
+    if impresion.exists():          # en el repositorio: los dos add-ons tienen que calcularlo igual
+        spec = importlib.util.spec_from_file_location("archivos_impresion", impresion)
+        archivos = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(archivos)
+        for n in nombres:
+            assert archivos.id_aviso(n) == textos.id_aviso(n)
+
+
+def test_cuando_libera_una_etiqueta_retenida():
+    retenida = {"status": "pending", "substatus": "buffered",
+                "lead_time": {"buffering": {"date": "2026-12-23T00:00:00.000-06:00"}}}
+    assert textos.libera(retenida, ZONA) == "mié 23 dic"
+    assert textos.libera({**retenida, "substatus": "ready_to_print"}, ZONA) == ""
+    assert textos.libera(None, ZONA) == ""
+
+
+def test_resumen_de_la_venta():
+    v = venta(titulo="Filtro Polipropileno")
+    assert textos.resumen_venta(v) == "• Filtro Polipropileno × 1\nComprador: Ana Ruiz\nVenta #5"

@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.2.0
+
+- **Bot propio:** los avisos llegan por un bot de Telegram solo para este add-on («Ventas ML», el que creas con BotFather), ya no por el bot de Home Assistant. Va en la nueva opción `telegram_token`; `telegram_chat` es tu chat con ese bot.
+- **Botón «🖨️ Imprimir etiqueta» en el aviso:** la etiqueta se baja de Mercado Libre hasta que lo aprietas, así que mientras tanto en Mercado Libre sigue saliendo «Imprimir etiqueta». Al apretarlo, se deja en «Imprimir» con `directo` en el nombre y Impresión 0.4.0 la imprime sin su tarjeta.
+- **Cómo va, en el mismo mensaje:** imprimiendo, impresa, si a la impresora le falta papel o si no salió, con los avisos que manda Impresión. Botones para reimprimir o volver a intentar.
+- Si Mercado Libre retiene la etiqueta, el aviso dice qué día la libera; cuando sale, el botón aparece en el aviso (o en un mensaje nuevo si ya pasó más de una hora, con la fecha de despacho).
+- Si ya la imprimiste desde Mercado Libre, el aviso lo dice y deja reimprimirla aquí. Al cancelarse la venta, el botón desaparece.
+- Comandos del bot: `/ultimas` (tus últimas ventas, cómo va cada etiqueta y su fecha de despacho) y `/ayuda`.
+- `probar` ofrece una hoja de prueba de dos páginas que sale por el mismo camino que las etiquetas.
+- Necesita Impresión 0.4.0 o más nueva.
+
 ## 0.1.0
 
 - Primera versión. Cada 2 minutos revisa tus ventas recientes en Mercado Libre y avisa por Telegram (a través de Home Assistant) cada venta pagada: productos, cantidad, SKU, comprador, total y fecha límite de despacho.

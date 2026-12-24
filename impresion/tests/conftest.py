@@ -33,11 +33,20 @@ class HaFalso:
         self.siguiente = 1000
         self.archivos = {}          # file_id -> bytes
         self.botones_contestados = []
+        self.eventos = []           # (tipo, datos) de los eventos que dispara el add-on
         self.falla = None           # una excepción para que todo falle
 
     def _revisar(self):
         if self.falla:
             raise self.falla
+
+    def evento(self, tipo, datos):
+        self._revisar()
+        self.eventos.append((tipo, dict(datos)))
+
+    def estados(self):
+        """Los estados avisados con eventos, en orden."""
+        return [d["estado"] for _, d in self.eventos]
 
     def descargar(self, file_id, carpeta, nombre):
         self._revisar()
