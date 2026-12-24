@@ -1,6 +1,8 @@
 """Los textos de los avisos y el nombre del archivo de la etiqueta. Lo que viene de Mercado Libre (títulos, nombres)
 se limpia aquí: sin caracteres de control, sin diagonales (en Nextcloud serían carpetas), sin corchetes (ahí van las
 opciones que lee el add-on Impresión) y recortado."""
+import hashlib
+import os
 import re
 import unicodedata
 from datetime import datetime
@@ -152,8 +154,9 @@ def aviso_cancelada(v, nota):
 
 
 def nombre_etiqueta(v, opciones=""):
-    """«ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara].pdf». El número de
-    envío lo hace único; lo de los corchetes lo lee el add-on Impresión para dejar la tarjeta ya marcada."""
+    """«ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara directo].pdf». El número
+    de envío lo hace único; lo de los corchetes lo lee el add-on Impresión: cómo imprimirla y, con «directo», que la
+    imprima sin mandar su tarjeta (ya la pediste con el botón «Imprimir» del bot)."""
     if len(v.productos) == 1:
         titulo, cantidad, _ = v.productos[0]
         que = f"{para_archivo(titulo, 32) or 'Producto'} x{cantidad}"
@@ -164,9 +167,58 @@ def nombre_etiqueta(v, opciones=""):
     if quien:
         partes.append(quien)
     partes.append(str(v.envio or v.ordenes[0]))
-    nombre = " - ".join(partes)
-    opciones = opciones_impresion(opciones)
-    return f"{nombre} [{opciones}].pdf" if opciones else f"{nombre}.pdf"
+    return f"{' - '.join(partes)} [{corchetes(opciones)}].pdf"
+
+
+def corchetes(opciones):
+    """Lo que va entre los corchetes: las opciones de impresión y «directo» (Impresión imprime sin tarjeta)."""
+    return " ".join(x for x in (opciones_impresion(opciones), "directo") if x)
+
+
+def nombre_vez(nombre, vez):
+    """El nombre para la vez `vez` que se manda a imprimir: «… - 40000000001 (2) [horizontal doble cara
+    directo].pdf». Cada vez lleva su propio nombre para que los avisos de Impresión de una no se confundan con los de
+    otra."""
+    if vez <= 1:
+        return nombre
+    base, ext = os.path.splitext(nombre)
+    i = base.find(" [")
+    if i < 0:
+        return f"{base} ({vez}){ext}"
+    return f"{base[:i]} ({vez}){base[i:]}{ext}"
+
+
+def id_aviso(nombre):
+    """Cómo reconoce el add-on Impresión el archivo en sus avisos (eventos `impresion_aviso`), sin decir su nombre:
+    los primeros 16 caracteres del SHA-256 del nombre en NFC. Tiene que ser igual que `archivos.id_aviso` de
+    Impresión."""
+    nombre = unicodedata.normalize("NFC", os.path.basename(str(nombre or "")))
+    return hashlib.sha256(nombre.encode("utf-8")).hexdigest()[:16]
+
+
+def hora(seg, zona):
+    return datetime.fromtimestamp(seg, zona).strftime("%H:%M")
+
+
+def resumen_venta(v):
+    """Lo corto de una venta, para los mensajes que llegan después del aviso (la etiqueta ya salió, la prueba)."""
+    lineas = _productos(v, con_sku=False)
+    if v.comprador:
+        lineas.append(f"Comprador: {limpiar(v.comprador, 60)}")
+    lineas.append(_numero(v))
+    return "\n".join(lineas)
+
+
+def libera(envio, zona):
+    """Cuándo libera Mercado Libre una etiqueta retenida (substatus «buffered»): «mié 24 dic»; "" si no lo dice."""
+    if not isinstance(envio, dict) or str(envio.get("substatus") or "") != "buffered":
+        return ""
+    for fuente in (envio.get("lead_time"), envio.get("shipping_option")):
+        if isinstance(fuente, dict) and isinstance(fuente.get("buffering"), dict):
+            texto = fecha_limite(fuente["buffering"].get("date"), zona)
+            if texto:
+                return texto
+    return ""
 
 
 def resumen_prueba(v, envio, zona):

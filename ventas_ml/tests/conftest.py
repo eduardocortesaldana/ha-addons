@@ -112,19 +112,80 @@ class NextcloudFalso:
 
 
 class TelegramFalso:
-    def __init__(self):
-        self.enviados = []       # (texto, sonido, siempre)
+    """Como el bot «Ventas ML»: guarda cada mensaje con su número y lo que se le cambia."""
 
-    def enviar(self, texto, sonido=False, siempre=False):
-        self.enviados.append((texto, sonido, siempre))
+    def __init__(self, chat=123456789, simular=False):
+        self.lugar = Lugar(chat) if chat else None
+        self.simular = simular
+        self.enviados = []       # (texto, sonido, siempre, botones), en el orden en que se mandaron
+        self.mensajes = {}       # número -> {"texto", "botones", "sonido"} tal como se ve ahora
+        self.contestados = []    # (callback_id, texto)
+        self.otros = []          # (chat, texto): lo que se contestó en otro chat
+        self.siguiente = 100
+        self.caido = False       # Telegram no contesta
+
+    @property
+    def chat(self):
+        return self.lugar.chat if self.lugar else None
+
+    @property
+    def puede_mandar(self):
+        return not self.simular and self.lugar is not None
+
+    def enviar(self, texto, sonido=False, botones=None, siempre=False, guardar=True):
+        if (self.simular and not siempre) or self.lugar is None:
+            return None
+        if self.caido:
+            return None
+        self.siguiente += 1
+        self.enviados.append((texto, sonido, siempre, botones))
+        self.mensajes[self.siguiente] = {"texto": texto, "botones": botones, "sonido": sonido}
+        return self.siguiente
+
+    def editar(self, numero, texto, botones=None):
+        if self.caido or numero not in self.mensajes:
+            return False
+        self.mensajes[numero].update(texto=texto, botones=botones)
         return True
+
+    def contestar(self, callback_id, texto=""):
+        self.contestados.append((callback_id, texto))
+
+    def contestar_a(self, chat, texto, tema=None):
+        self.otros.append((chat, texto))
 
     def reintentar(self):
         pass
 
     @property
     def textos(self):
-        return [t for t, _, _ in self.enviados]
+        return [t for t, _, _, _ in self.enviados]
+
+    def ultimo(self):
+        numero = max(self.mensajes)
+        return numero, self.mensajes[numero]
+
+    def boton(self, numero):
+        """(texto, dato) del botón del mensaje, o None."""
+        b = self.mensajes[numero]["botones"]
+        return b[0] if b else None
+
+
+def apretar(mundo, numero, srv, update_id=None, viejo=False, chat=None):
+    """Aprieta el botón del mensaje `numero` como lo mandaría Telegram."""
+    _, dato = mundo.tg.boton(numero)
+    mundo.update_id = getattr(mundo, "update_id", 500) + 1
+    srv.telegram({"update_id": update_id or mundo.update_id,
+                  "callback_query": {"id": f"cb{mundo.update_id}", "data": dato,
+                                     "from": {"id": chat or mundo.tg.chat},
+                                     "message": {"message_id": numero, "chat": {"id": chat or mundo.tg.chat}}}},
+                 viejo)
+
+
+def escribir(mundo, srv, texto, chat=None):
+    mundo.update_id = getattr(mundo, "update_id", 500) + 1
+    srv.telegram({"update_id": mundo.update_id,
+                  "message": {"message_id": 1, "text": texto, "chat": {"id": chat or mundo.tg.chat}}})
 
 
 @pytest.fixture
@@ -135,12 +196,14 @@ def mundo(tmp_path):
     m = Mundo()
     m.ahora = datetime(2026, 12, 21, 12, 0, tzinfo=ZONA).timestamp()
     m.cfg = Config(app_id="1234567890123456", clave_secreta="secreto", redirect_uri="https://ejemplo.com/ml",
-                   lugar=Lugar(123456789), nextcloud={"url": "https://nube.ejemplo.com"}, zona=ZONA)
+                   telegram_token="123456789:" + "A" * 35, lugar=Lugar(123456789),
+                   nextcloud={"url": "https://nube.ejemplo.com"}, zona=ZONA)
     m.ml, m.nc, m.tg = MLFalso(), NextcloudFalso(), TelegramFalso()
     m.estado = Estado(str(tmp_path / "estado.json"))
     m.estado.d["ml"]["user_id"] = 99
 
     def servicio(simular=False, nc=True):
+        m.tg.simular = simular
         return Servicio(m.cfg, m.estado, m.ml, m.nc if nc else None, m.tg, simular=simular, reloj=lambda: m.ahora)
 
     def avanzar(minutos):
