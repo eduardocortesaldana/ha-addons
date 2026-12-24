@@ -45,6 +45,18 @@ class Ha:
                 raise ErrorHa(f"{servicio}: respuesta que no es JSON") from e
         return None
 
+    def evento(self, tipo, datos):
+        """Dispara un evento en Home Assistant (lo escucha, por ejemplo, el add-on Ventas Mercado Libre)."""
+        if not self.activo:
+            raise ErrorHa("sin token de Home Assistant")
+        try:
+            r = requests.post(f"{self.url}/api/events/{tipo}", timeout=15, json=datos,
+                              headers={"Authorization": f"Bearer {self.token}"})
+        except requests.RequestException as e:
+            raise ErrorHa(f"evento {tipo}: {e}") from e
+        if not r.ok:
+            raise ErrorHa(f"evento {tipo}: respuesta {r.status_code}: {r.text[:200]}")
+
     def descargar(self, file_id, carpeta, nombre):
         """Baja un archivo de Telegram a `carpeta` (dentro de /media) y devuelve su ruta."""
         resp = self.servicio("telegram_bot.download_file",

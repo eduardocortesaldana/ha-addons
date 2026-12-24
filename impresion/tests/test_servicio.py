@@ -6,9 +6,11 @@ import shutil
 import pytest
 
 from conftest import GRUPO, HAY_PDFINFO, LALO, TEMA, archivo_tg, boton, texto_tg
+from impresion import archivos
 from impresion.config import Lugar
 from impresion.cups import ErrorCups
 from impresion.ha import ErrorHa
+from impresion.servicio import NO_TIPO
 from muestras import forma, jpg, jpg_marcado, parada, pdf, pdf_marcado
 
 pytestmark = pytest.mark.skipif(not HAY_PDFINFO, reason="falta pdfinfo (poppler-utils)")
@@ -605,3 +607,100 @@ def test_probar(mundo):
     assert mundo.cups.trabajos == {}
     mundo.cups.cola_ok = False
     assert "Impresora: no responde" in mundo.srv.probar()
+
+
+# ---------------------------------------------------------------- «directo» (sin tarjeta: Ventas Mercado Libre)
+ETIQUETA_ML = "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara directo].pdf"
+
+
+def directo(mundo, nombre=ETIQUETA_ML, datos=None, simular=False, **cambios):
+    mundo.servicio(con_nc=True, simular=simular, **cambios)
+    mundo.nc.poner(nombre, datos if datos is not None else pdf(2))
+    mundo.srv.revisar_nextcloud()
+    return archivos.id_aviso(nombre)
+
+
+def test_directo_imprime_sin_tarjeta_y_avisa_con_eventos(mundo):
+    aviso = directo(mundo)
+    assert mundo.ha.visibles() == [] and mundo.estado.d["espera"] == {}        # ni tarjeta ni mensajes
+    t = mundo.cups.ultimo()
+    assert t["opciones"]["sides"] == "two-sided-short-edge" and t["copias"] == 1
+    assert mundo.nc.nombres("Imprimir") == []
+    assert mundo.nc.nombres("Imprimir/Impresos") == ["2025-12-12 10.00 " + ETIQUETA_ML]
+    (tipo, datos), = mundo.ha.eventos
+    assert tipo == "impresion_aviso" and datos["id"] == aviso and datos["estado"] == "imprimiendo"
+    assert "doble cara" in datos["detalle"] and "Ruiz" not in json.dumps(mundo.ha.eventos)   # sin nombres
+    t["estado"] = 9
+    mundo.srv.seguir()
+    assert mundo.ha.estados() == ["imprimiendo", "impreso"] and mundo.ha.visibles() == []
+    assert mundo.estado.d["trabajos"] == {}
+
+
+def test_directo_sin_papel_y_luego_falla(mundo):
+    directo(mundo)
+    t = mundo.cups.ultimo()
+    t["estado"] = 5
+    mundo.cups.razones_cola = ["media-empty-error"]
+    mundo.srv.seguir()
+    mundo.reloj.avanzar(25)
+    mundo.srv.seguir()
+    assert mundo.ha.eventos[-1][1] == {"id": archivos.id_aviso(ETIQUETA_ML), "estado": "esperando",
+                                       "detalle": "no tiene papel"}
+    t["estado"], t["razones"] = 8, ["job-aborted-by-system"]
+    mundo.srv.seguir()
+    assert mundo.ha.estados() == ["imprimiendo", "esperando", "fallo"] and mundo.ha.visibles() == []
+    assert mundo.nc.nombres("Imprimir/No impresos") == ["2025-12-12 10.00 " + ETIQUETA_ML]
+
+
+def test_directo_cancelado_por_tiempo_es_falla(mundo):
+    directo(mundo)
+    mundo.cups.ultimo()["estado"] = 5
+    mundo.cups.razones_cola = ["media-jam-error"]
+    for _ in range(5):
+        mundo.reloj.avanzar(10 * 60)
+        mundo.srv.seguir()
+    estado, detalle = mundo.ha.eventos[-1][1]["estado"], mundo.ha.eventos[-1][1]["detalle"]
+    assert estado == "fallo" and detalle == "no salió en 30 min y se canceló" and mundo.cups.cancelados
+
+
+def test_directo_que_no_se_puede_imprimir(mundo):
+    aviso = directo(mundo, "Notas [directo].docx", b"PK\x03\x04 docx")
+    assert mundo.ha.eventos == [("impresion_aviso", {"id": aviso, "estado": "rechazado", "detalle": NO_TIPO})]
+    assert mundo.nc.nombres("Imprimir/No impresos") == ["Notas [directo].docx"] and mundo.ha.visibles() == []
+
+
+def test_directo_con_demasiadas_paginas_no_sale(mundo):
+    directo(mundo, datos=pdf(12), max_paginas=10)
+    assert mundo.cups.trabajos == {}
+    assert mundo.ha.eventos[-1][1]["estado"] == "rechazado"
+    assert "son 12 páginas y sin tarjeta imprimo hasta 10" in mundo.ha.eventos[-1][1]["detalle"]
+
+
+def test_directo_en_simulacion(mundo):
+    directo(mundo, simular=True)
+    mundo.srv.revisar_nextcloud()                              # no lo repite
+    assert mundo.cups.trabajos == {} and mundo.nc.movidos == [] and mundo.ha.visibles() == []
+    (_, datos), = mundo.ha.eventos
+    assert datos["estado"] == "simulado" and datos["simulacion"] is True
+
+
+def test_directo_perdido_al_reiniciar(mundo):
+    directo(mundo)
+    mundo.servicio(con_nc=True)
+    mundo.srv.arrancar()
+    assert mundo.ha.estados() == ["imprimiendo", "perdido"] and mundo.ha.visibles() == []
+
+
+def test_directo_aunque_home_assistant_no_conteste(mundo):
+    mundo.ha.falla = ErrorHa("evento impresion_aviso: respuesta 500")
+    mundo.servicio(con_nc=True)
+    mundo.nc.poner(ETIQUETA_ML, pdf(1))
+    mundo.srv.revisar_nextcloud()
+    assert len(mundo.cups.trabajos) == 1                        # imprime aunque no pueda avisar
+
+
+def test_sin_directo_sigue_con_tarjeta(mundo):
+    mundo.servicio(con_nc=True)
+    mundo.nc.poner("Reporte del directorio [bn].pdf", pdf(1))
+    mundo.srv.revisar_nextcloud()
+    assert len(mundo.estado.d["espera"]) == 1 and mundo.ha.eventos == []

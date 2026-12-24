@@ -48,6 +48,12 @@ Sube el archivo a la carpeta **«Imprimir»**. En unos 20 segundos te llega su t
 
 Lo de `Impresos` y `No impresos` no se borra solo: bórralo cuando quieras. Sin ningún chat de Telegram configurado, lo de la carpeta se imprime directo, con lo de siempre y lo de los corchetes.
 
+#### Sin tarjeta: `directo`
+
+Con la palabra `directo` entre los corchetes (`Etiqueta [horizontal doble cara directo].pdf`), el archivo no lleva tarjeta: se imprime en cuanto aparece, con lo de los corchetes. Es para otro add-on que ya te preguntó, como **Ventas Mercado Libre**, que lo usa cuando aprietas «🖨️ Imprimir» en su chat.
+
+Un archivo `directo` no manda mensajes de Telegram. Cómo va sale como evento `impresion_aviso` de Home Assistant, con un número que identifica el archivo (los primeros 16 caracteres del SHA-256 de su nombre) y sin el nombre: `imprimiendo`, `esperando` (con el problema de la impresora, por ejemplo «no tiene papel»), `impreso`, `fallo`, `cancelado`, `rechazado` (no se pudo abrir, o tiene más páginas que `max_paginas`), `perdido` (se reinició el add-on) y, en `simular`, `simulado`. Ventas Mercado Libre lo escucha para decirte en su chat cómo va la etiqueta.
+
 ## Qué imprime
 
 Solo **PDF, JPG y PNG**, de hasta 20 MB (Telegram no deja a los bots bajar archivos más grandes).

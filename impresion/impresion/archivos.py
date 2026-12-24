@@ -1,5 +1,6 @@
 """Revisa cada archivo antes de mandarlo a imprimir: qué es de verdad (por su contenido, no por su nombre),
 cuántas páginas tiene, y si se puede abrir. Solo PDF, JPG y PNG."""
+import hashlib
 import os
 import re
 import struct
@@ -220,6 +221,20 @@ def nombre_visible(nombre, por_omision="archivo", largo=60):
 def opciones_del_nombre(nombre):
     """Lo que va entre corchetes en el nombre: «Contrato [bn 2 copias].pdf» -> «bn 2 copias»."""
     return " ".join(re.findall(r"\[([^\]]*)\]", os.path.basename(str(nombre or ""))))
+
+
+def pide_directo(texto):
+    """«directo» entre los corchetes: se imprime sin tarjeta, porque quien lo dejó ya preguntó (el add-on Ventas
+    Mercado Libre, cuando aprietas «Imprimir» en su chat)."""
+    t = unicodedata.normalize("NFKD", str(texto or "").lower())
+    return re.search(r"\bdirecto\b", t) is not None
+
+
+def id_aviso(nombre):
+    """Cómo se reconoce un archivo «directo» en los avisos de su estado, sin decir su nombre: los primeros 16
+    caracteres del SHA-256 del nombre (en NFC, como lo guarda Nextcloud)."""
+    nombre = unicodedata.normalize("NFC", os.path.basename(str(nombre or "")))
+    return hashlib.sha256(nombre.encode("utf-8")).hexdigest()[:16]
 
 
 def borrar(ruta):

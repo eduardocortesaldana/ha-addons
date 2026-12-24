@@ -1,5 +1,5 @@
 name: Impresión
-version: "0.3.0"
+version: "0.4.0"
 slug: impresion
 description: Imprime en la impresora de la casa lo que mandas por Telegram o dejas en la carpeta «Imprimir» de Nextcloud, desde donde estés
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/impresion
