@@ -1,6 +1,6 @@
 """El servicio con piezas falsas: avisos, el botón «Imprimir», los avisos de Impresión, cancelaciones y comandos."""
 import pytest
-from conftest import PDF, apretar, envio, escribir, orden
+from conftest import PDF, apretar, envio, envio_sin_limite, escribir, orden, plazos, sla
 
 from ventas import textos
 from ventas.mercadolibre import ErrorMl, EtiquetaNoLista
@@ -376,6 +376,177 @@ def test_si_no_puede_ver_el_envio_avisa_sin_fecha_y_luego_pone_el_boton(mundo):
     mundo.ml.envios[1004] = envio()
     srv.ciclo()
     assert len(mundo.tg.enviados) == 1 and mundo.tg.boton(numero) == ("🖨️ Imprimir etiqueta", "imp:1004")
+    assert "Despacha a más tardar: mar 22 dic" in mundo.tg.mensajes[numero]["texto"].split("\n")
+
+
+# ------------------------------------------------------------------ hasta cuándo se despacha
+def test_si_el_envio_no_dice_el_dia_de_despacho_se_piden_sus_plazos(mundo, caplog):
+    srv = preparar(mundo)
+    mundo.ml.plazos_de[500] = plazos()
+    nueva(mundo, 4, 500, envio_sin_limite())
+    with caplog.at_level("INFO", logger="ventas"):
+        srv.ciclo()
+    numero, mensaje = mundo.tg.ultimo()
+    assert mensaje["texto"].split("\n") == [
+        "🛒 Venta nueva en Mercado Libre",
+        "• Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x10 Blanco × 1 (SKU PRKPP2.5X10X5-3PK)",
+        "Comprador: Ana Ruiz", "Total: $159.00", "Despacha a más tardar: lun 28 dic", "Venta #4", "",
+        "🏷️ Etiqueta lista para imprimir."]
+    assert mundo.ml.pedidos == [("plazos", 500)]          # con sus plazos bastó: no hizo falta el sla
+    reg = mundo.estado.d["envios"]["500"]
+    assert (reg["limite"], reg["dia"], reg["limite_de"]) == ("lun 28 dic", "2026-12-28", "plazos")
+    assert "plazos_en" not in reg
+    assert "Envío 500: se despacha a más tardar el 2026-12-28, según sus plazos (lead_time)." in caplog.text
+    assert "Ana" not in caplog.text                       # en el registro, números; nunca nombres
+    srv.ciclo()
+    mundo.avanzar(90)
+    srv.ciclo()
+    assert mundo.ml.pedidos == [("plazos", 500)]          # ya lo sabe: no vuelve a preguntar
+    assert len(mundo.tg.enviados) == 1
+
+
+def test_si_tampoco_viene_en_sus_plazos_se_usa_el_plazo_de_despacho(mundo):
+    srv = preparar(mundo)
+    mundo.ml.plazos_de[500] = {"option_id": 7}            # contesta, pero sin el día límite
+    mundo.ml.sla_de[500] = sla()
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    assert "Despacha a más tardar: lun 28 dic" in mundo.tg.ultimo()[1]["texto"].split("\n")
+    assert mundo.ml.pedidos == [("plazos", 500), ("sla", 500)]
+    assert mundo.estado.d["envios"]["500"]["limite_de"] == "sla"
+
+
+def test_el_dia_de_despacho_que_llega_despues_se_pone_en_el_mismo_aviso(mundo, caplog):
+    srv = preparar(mundo)
+    nueva(mundo, 4, 500, envio_sin_limite())              # Mercado Libre todavía no lo dice por ningún lado
+    with caplog.at_level("WARNING", logger="ventas"):
+        srv.ciclo()
+    numero, mensaje = mundo.tg.ultimo()
+    assert "Despacha a más tardar" not in mensaje["texto"]
+    assert mundo.tg.boton(numero) == ("🖨️ Imprimir etiqueta", "imp:500")
+    assert mundo.ml.pedidos == [("plazos", 500), ("sla", 500)]
+    assert "no dice hasta cuándo se despacha el envío 500; le pregunto otra vez en 30 min" in caplog.text
+    srv.ciclo()
+    mundo.avanzar(29)
+    srv.ciclo()
+    assert len(mundo.ml.pedidos) == 2                     # no insiste en cada vuelta
+    mundo.ml.plazos_de[500] = plazos()
+    mundo.avanzar(2)
+    srv.ciclo()
+    assert len(mundo.tg.enviados) == 1                    # el mismo mensaje: no suena otra vez
+    lineas = mundo.tg.mensajes[numero]["texto"].split("\n")
+    assert lineas[-4:] == ["Despacha a más tardar: lun 28 dic", "Venta #4", "", "🏷️ Etiqueta lista para imprimir."]
+    assert mundo.tg.boton(numero) == ("🖨️ Imprimir etiqueta", "imp:500")
+    reg = mundo.estado.d["envios"]["500"]
+    assert reg["limite"] == "lun 28 dic" and "plazos_en" not in reg
+    pedidos = len(mundo.ml.pedidos)
+    mundo.avanzar(60)
+    srv.ciclo()
+    assert len(mundo.ml.pedidos) == pedidos and len(mundo.tg.enviados) == 1
+
+
+def test_un_aviso_que_salio_sin_el_dia_con_la_version_anterior_lo_recibe(mundo):
+    srv = preparar(mundo)
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    numero = mundo.tg.ultimo()[0]
+    reg = mundo.estado.d["envios"]["500"]
+    for clave in ("plazos_en", "dia", "limite_de"):      # como lo dejó la 0.4.1: avisada, sin el día y sin más
+        reg.pop(clave, None)
+    assert reg["etiqueta"] == "lista" and "limite" not in reg
+    mundo.ml.plazos_de[500] = plazos()
+    srv = mundo.servicio()                                # el add-on arranca ya actualizado
+    srv.ciclo()
+    assert len([x for x in mundo.tg.textos if x.startswith("🛒")]) == 1
+    assert mundo.tg.mensajes[numero]["texto"].split("\n")[-4:] == [
+        "Despacha a más tardar: lun 28 dic", "Venta #4", "", "🏷️ Etiqueta lista para imprimir."]
+    assert mundo.tg.boton(numero) == ("🖨️ Imprimir etiqueta", "imp:500")
+
+
+def test_una_venta_que_ya_se_mando_a_imprimir_tambien_recibe_su_dia_de_despacho(mundo):
+    srv = preparar(mundo)
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    numero = mundo.tg.ultimo()[0]
+    apretar(mundo, numero, srv)                           # ya no es una etiqueta «por imprimir»
+    assert mundo.estado.d["envios"]["500"]["etiqueta"] not in ("pendiente", "lista", "no_baja")
+    mundo.ml.envios[500] = envio_sin_limite(substatus="printed")
+    mundo.ml.plazos_de[500] = plazos()
+    srv.ciclo()
+    assert "Despacha a más tardar" not in mundo.tg.mensajes[numero]["texto"]     # acaba de preguntar: espera
+    mundo.avanzar(31)
+    srv.ciclo()
+    assert "Despacha a más tardar: lun 28 dic" in mundo.tg.mensajes[numero]["texto"].split("\n")
+    assert len([x for x in mundo.tg.textos if x.startswith("🛒")]) == 1
+
+
+def test_deja_de_preguntar_el_dia_de_despacho_cuando_el_paquete_ya_salio(mundo):
+    srv = preparar(mundo)
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    numero = mundo.tg.ultimo()[0]
+    apretar(mundo, numero, srv)
+    mundo.ml.envios[500] = envio_sin_limite(substatus="dropped_off")     # ya lo dejaste en la agencia
+    mundo.ml.plazos_de[500] = plazos()
+    pedidos, vistos = len(mundo.ml.pedidos), len(mundo.ml.vistos)
+    mundo.avanzar(31)
+    srv.ciclo()
+    assert mundo.estado.d["envios"]["500"]["limite_no"] is True
+    assert len(mundo.ml.pedidos) == pedidos and len(mundo.ml.vistos) == vistos + 1
+    mundo.avanzar(31)
+    srv.ciclo()
+    assert len(mundo.ml.vistos) == vistos + 1             # ni siquiera vuelve a ver el envío
+    assert "Despacha a más tardar" not in mundo.tg.mensajes[numero]["texto"]
+
+
+def test_etiqueta_retenida_con_las_fechas_en_sus_plazos(mundo):
+    srv = preparar(mundo)
+    mundo.ml.plazos_de[40000000001] = plazos(limite="2026-12-29T00:00:00.000-06:00",
+                                             liberan="2026-12-26T00:00:00.000-06:00")
+    numero = vendida(mundo, srv, estado_envio=envio_sin_limite(status="pending", substatus="buffered"))
+    lineas = mundo.tg.mensajes[numero]["texto"].split("\n")
+    assert "Despacha a más tardar: mar 29 dic" in lineas                  # el límite, no el día en que la liberan
+    assert lineas[-1] == ("🏷️ Mercado Libre todavía no libera la etiqueta (la libera el sáb 26 dic); te la mando "
+                          "aquí en cuanto salga.")
+
+
+def test_el_dia_que_ya_se_sabia_no_se_cambia_por_uno_peor(mundo):
+    srv = preparar(mundo)
+    mundo.ml.plazos_de[500] = plazos()
+    retenida = envio_sin_limite(status="pending", substatus="buffered")
+    retenida["lead_time"]["buffering"] = {"date": "2026-12-26T00:00:00.000-06:00"}
+    nueva(mundo, 4, 500, retenida)
+    srv.ciclo()
+    numero = mundo.tg.ultimo()[0]
+    assert "Despacha a más tardar: lun 28 dic" in mundo.tg.mensajes[numero]["texto"].split("\n")
+    mundo.ml.plazos_de[500] = ErrorMl("no contestó (ConnectionError)")
+    mundo.avanzar(5)
+    srv.ciclo()                                           # el envío a secas solo trae el día en que la liberan
+    assert "Despacha a más tardar: lun 28 dic" in mundo.tg.mensajes[numero]["texto"].split("\n")
+    assert mundo.estado.d["envios"]["500"]["limite_de"] == "plazos"
+    con_limite = envio(status="pending", substatus="buffered", limite="2026-12-30T00:00:00.000-06:00")
+    mundo.ml.envios[500] = con_limite                     # Mercado Libre lo cambió y ahora sí lo trae el envío
+    mundo.avanzar(5)
+    srv.ciclo()
+    assert "Despacha a más tardar: mié 30 dic" in mundo.tg.mensajes[numero]["texto"].split("\n")
+    assert mundo.tg.mensajes[numero]["texto"].count("Despacha a más tardar") == 1
+
+
+def test_sin_nextcloud_tambien_dice_el_dia_de_despacho(mundo):
+    srv = preparar(mundo, nc=False)
+    mundo.ml.plazos_de[500] = plazos()
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    assert "Despacha a más tardar: lun 28 dic" in mundo.tg.textos[0].split("\n")
+
+
+def test_ultimas_con_el_dia_que_vino_en_los_plazos(mundo):
+    srv = preparar(mundo)
+    mundo.ml.plazos_de[500] = plazos()
+    nueva(mundo, 4, 500, envio_sin_limite())
+    srv.ciclo()
+    escribir(mundo, srv, "/ultimas")
+    assert mundo.tg.textos[-1].endswith("etiqueta por imprimir · despacha a más tardar lun 28 dic")
 
 
 def test_aviso_que_no_sale_se_intenta_en_la_proxima_vuelta(mundo):
@@ -637,3 +808,58 @@ def test_probar_sin_autorizar_manda_la_liga(mundo):
     srv = mundo.servicio(simular=True)
     srv.probar()
     assert "falta autorizarlo" in mundo.tg.textos[0] and "auth.mercadolibre.com.mx" in mundo.tg.textos[-1]
+
+
+# ------------------------------------------------------------------ con el cliente de Mercado Libre de verdad
+class RespuestaFalsa:
+    def __init__(self, cuerpo):
+        self.status_code = 200 if cuerpo is not None else 404
+        self.ok = cuerpo is not None
+        self._cuerpo = cuerpo if cuerpo is not None else {"message": "not found"}
+        self.content, self.text = b"", ""
+
+    def json(self):
+        return self._cuerpo
+
+
+class RedFalsa:
+    """Contesta por ruta, como api.mercadolibre.com; lo que no está, 404."""
+
+    def __init__(self):
+        self.rutas, self.pedidas = {}, []
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        ruta = url.replace("https://api.mercadolibre.com", "")
+        self.pedidas.append((ruta, (headers or {}).get("x-format-new")))
+        return RespuestaFalsa(self.rutas.get(ruta))
+
+
+def test_el_dia_de_despacho_con_el_cliente_de_mercado_libre_de_verdad(mundo):
+    from ventas.mercadolibre import MercadoLibre
+    from ventas.servicio import Servicio
+    red = RedFalsa()
+    tokens = {"access_token": "APP_USR-prueba", "refresh_token": "TG-prueba", "expira": mundo.ahora + 3600,
+              "user_id": 99}
+    cliente = MercadoLibre("1234567890123456", "secreto", "https://ejemplo.com/ml", tokens, guardar=lambda: None,
+                           sesion=red, reloj=lambda: mundo.ahora)
+    srv = Servicio(mundo.cfg, mundo.estado, cliente, mundo.nc, mundo.tg, reloj=lambda: mundo.ahora)
+    red.rutas["/orders/search"] = {"results": []}
+    assert srv.ciclo() is True
+    mundo.tg.enviados.clear()
+    mundo.tg.mensajes.clear()
+    red.rutas["/orders/search"] = {"results": [orden(4, envio=500)]}
+    red.rutas["/shipments/500"] = envio_sin_limite()      # el envío a secas no dice hasta cuándo se despacha
+    red.rutas["/shipments/500/lead_time"] = plazos()      # sus plazos sí
+    srv.ciclo()
+    numero, mensaje = mundo.tg.ultimo()
+    assert "Despacha a más tardar: lun 28 dic" in mensaje["texto"].split("\n")
+    assert mundo.tg.boton(numero) == ("🖨️ Imprimir etiqueta", "imp:500")
+    assert [r for r in red.pedidas if r[0].startswith("/shipments")] == [
+        ("/shipments/500", "true"), ("/shipments/500/lead_time", "true")]
+    # y si un día tampoco viene en sus plazos, lo saca del plazo de despacho
+    red.rutas["/orders/search"] = {"results": [orden(5, envio=501), orden(4, envio=500)]}
+    red.rutas["/shipments/501"] = envio_sin_limite()
+    red.rutas["/shipments/501/sla"] = sla("2026-12-29T23:59:59-06:00")
+    srv.ciclo()
+    assert "Despacha a más tardar: mar 29 dic" in mundo.tg.ultimo()[1]["texto"].split("\n")
+    assert ("/shipments/501/sla", "true") in red.pedidas

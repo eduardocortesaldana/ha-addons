@@ -14,7 +14,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from . import piezas as inventario
 from . import textos
@@ -33,6 +33,7 @@ SEG_SIN_RESPUESTA = 180        # sin noticias de Impresión en este tiempo, se d
 DIAS_DESPACHO = 20             # el recordatorio de despacho ve las ventas de estos últimos días
 HORAS_RECORDATORIO = 6         # si el add-on arranca más tarde que esto después de la hora, ese día ya no lo manda
 MIN_REINTENTAR = 10            # minutos para reintentar el recordatorio o el stock si Mercado Libre no contestó
+MIN_PLAZOS = 30                # si Mercado Libre no dijo hasta cuándo se despacha un envío, se le pregunta cada tanto
 MIN_REVISAR_STOCK = 60         # el stock se revisa después de cada venta y, además, cada hora
 HORAS_CERRADA = 24             # por una publicación finalizada no se vuelve a preguntar en este tiempo
 MAX_PIEZAS = 50                # tipos de pieza que se pueden llevar
@@ -57,6 +58,10 @@ DE_IMPRESION = {"imprimiendo": "imprimiendo", "esperando": "esperando", "impreso
                 "cancelado": "cancelado", "rechazado": "rechazado", "perdido": "perdido", "simulado": "simulado"}
 ENVIO_DICHO = {"shipped": "en camino", "delivered": "entregado", "not_delivered": "no entregado",
                "cancelled": "cancelado"}
+# De dónde salió el día límite de despacho (textos.fuente_despacho): qué tanto se le cree y cómo se dice en el registro
+FIABLE = {"": 0, "buffering": 1, "sla": 2, "plazos": 3, "envio": 3}
+FUENTE_DICHA = {"envio": "el envío", "plazos": "sus plazos (lead_time)", "sla": "su plazo de despacho (sla)",
+                "buffering": "el día en que liberan su etiqueta"}
 CORTO = {"pendiente": "su etiqueta todavía no sale", "lista": "etiqueta por imprimir",
          "no_baja": "etiqueta por imprimir", "bajando": "imprimiéndose", "en_cola": "imprimiéndose",
          "imprimiendo": "imprimiéndose", "esperando": "no sale de la impresora", "impresa": "etiqueta impresa",
@@ -120,6 +125,21 @@ def _comprador(o):
 def _ya_impresa(envio):
     """La etiqueta de ese envío ya se imprimió (por su subestado o porque Mercado Libre anotó cuándo)."""
     return str(envio.get("substatus") or "") in YA_IMPRESA or bool(envio.get("date_first_printed"))
+
+
+def _ya_salio(envio):
+    """El paquete ya no está en tus manos: es de Full, ya lo tiene la paquetería, va en camino, llegó o se canceló."""
+    estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
+    return (textos.logistica(envio) == "fulfillment" or estado in FINALES
+            or (estado == "ready_to_ship" and sub in EN_PAQUETERIA))
+
+
+def _dia(texto):
+    """El día que se guardó como «2026-12-28»; None si no hay o no se entiende."""
+    try:
+        return date.fromisoformat(str(texto)) if texto else None
+    except ValueError:
+        return None
 
 
 def _componentes(item):
@@ -394,10 +414,13 @@ class Servicio:
         if not reg.get("avisada"):
             envio = self._envio(v.envio) if v.envio else None
             if envio is not None:
+                self._con_plazos(v.envio, envio, reg)
                 self._vigilar(v.clave, reg, envio, avisada=False)
             self._avisar_venta(v, reg, envio)
         elif reg.get("etiqueta") in VIGILAR and v.envio:
             self._vigilar(v.clave, reg)
+        elif v.envio and self._falta_limite(reg):
+            self._buscar_limite(v.clave, reg)
 
     def _envio(self, envio_id):
         """El envío, o None si Mercado Libre no lo da ahora (se vuelve a pedir en la próxima vuelta)."""
@@ -409,10 +432,84 @@ class Servicio:
             log.warning("No pude ver el envío %s: %s", envio_id, e)
             return None
 
-    def _avisar_venta(self, v, reg, envio):
+    # ------------------------------------------------------------------ hasta cuándo se despacha
+    def _con_plazos(self, envio_id, envio, reg=None):
+        """El envío a secas no siempre dice hasta cuándo hay que despacharlo. Si no lo trae y el paquete sigue en tus
+        manos, se le piden a Mercado Libre sus plazos (/lead_time) y, si tampoco ahí viene, su plazo máximo de
+        despacho (/sla). Lo que contesten queda dentro del mismo envío («_plazos», «_sla»: con guion bajo, para que
+        no se confunda con nada de lo que manda Mercado Libre), que es donde lo leen los textos. Con reg, si Mercado
+        Libre no lo dijo, no se le vuelve a preguntar por ese envío hasta dentro de MIN_PLAZOS."""
+        if not isinstance(envio, dict) or textos.limite_propio(envio) or _ya_salio(envio):
+            return
+        if "_plazos" in envio or "_sla" in envio:
+            return              # por este envío ya se preguntó en esta vuelta
+        if reg is not None and self.reloj() - float(reg.get("plazos_en") or 0) < MIN_PLAZOS * 60:
+            return
+        for donde, que, pedir in (("_plazos", "los plazos (lead_time)", self.ml.plazos),
+                                  ("_sla", "el plazo de despacho (sla)", self.ml.sla)):
+            try:
+                envio[donde] = pedir(envio_id)
+            except SinAutorizacion:
+                raise
+            except ErrorMl as e:
+                log.info("Mercado Libre no dio %s del envío %s: %s", que, envio_id, e)
+            if textos.limite_propio(envio):
+                break
+        dia = textos.dia_despacho(envio, self.cfg.zona)
+        if dia is not None:
+            log.info("Envío %s: se despacha a más tardar el %s, según %s.", envio_id, dia.isoformat(),
+                     FUENTE_DICHA.get(textos.fuente_despacho(envio), "Mercado Libre"))
+            if reg is not None:
+                reg.pop("plazos_en", None)
+            return
+        if reg is not None:
+            reg["plazos_en"] = self.reloj()
+            log.warning("Mercado Libre no dice hasta cuándo se despacha el envío %s; le pregunto otra vez en %d min.",
+                        envio_id, MIN_PLAZOS)
+
+    def _anotar_limite(self, reg, envio):
+        """Deja en lo que se recuerda de la venta hasta cuándo hay que despacharla, si Mercado Libre lo dice. True
+        si su aviso ya había salido y hubo que ponerle (o cambiarle) el renglón «Despacha a más tardar»."""
         limite = textos.limite_despacho(envio, self.cfg.zona)
-        if limite:
-            reg["limite"] = limite
+        fuente = textos.fuente_despacho(envio)
+        if not limite or (reg.get("limite") and FIABLE[fuente] < FIABLE.get(reg.get("limite_de"), 0)):
+            return False        # no lo dice, o lo que ya se sabía viene de mejor fuente que esto
+        dia = textos.dia_despacho(envio, self.cfg.zona)
+        if dia is not None:
+            reg["dia"] = dia.isoformat()
+        reg["limite_de"] = fuente
+        if limite == reg.get("limite"):
+            return False
+        reg["limite"] = limite          # el día de dejarlo en la agencia (o de la colecta)
+        if not reg.get("texto"):
+            return False
+        reg["texto"] = textos.con_limite(reg["texto"], limite)
+        return True
+
+    def _falta_limite(self, reg):
+        """Una venta ya avisada, con el paquete en tus manos, de la que todavía no se sabe hasta cuándo se despacha."""
+        return (not reg.get("limite") and not reg.get("limite_no") and not reg.get("despachado")
+                and not reg.get("cancelada") and reg.get("etiqueta") not in ("no", "full", "sin_envio")
+                and self.reloj() - float(reg.get("fecha") or 0) < DIAS_DESPACHO * 86400)
+
+    def _buscar_limite(self, clave, reg):
+        """A una venta que se avisó sin su «Despacha a más tardar» (Mercado Libre no lo dijo a tiempo) se lo pregunta
+        otra vez, sin prisa, y lo pone en su tarjeta. Deja de preguntar cuando el paquete ya salió."""
+        if self.reloj() - float(reg.get("plazos_en") or 0) < MIN_PLAZOS * 60:
+            return
+        envio = self._envio(reg["envio"])
+        if envio is None:
+            return
+        if _ya_salio(envio):
+            reg["limite_no"] = True
+            return
+        self._con_plazos(reg["envio"], envio, reg)
+        if self._anotar_limite(reg, envio) and reg.get("msg"):
+            self._redibujar(clave, reg)
+
+    def _avisar_venta(self, v, reg, envio):
+        self._anotar_limite(reg, envio)
+        limite = reg.get("limite") or ""
         for kit in v.kits:                 # el título del kit, si ya se vio entre tus publicaciones
             v.kits[kit] = str((self.estado.d["stock"].get(kit) or {}).get("titulo") or "")
         reg["texto"] = textos.aviso_venta(v, limite, "")
@@ -445,7 +542,7 @@ class Servicio:
         """Ve en Mercado Libre cómo va el envío de una etiqueta que todavía no se imprime: cuándo sale, si ya la
         imprimiste desde ahí o si el envío ya no la necesita. Con avisada=False (antes del aviso) solo deja el
         estado, para que el aviso salga ya con su botón."""
-        antes = reg.get("etiqueta")
+        antes, cambio = reg.get("etiqueta"), False
         if self.nc is None:
             reg["etiqueta"] = "sin_nextcloud"
         else:
@@ -454,9 +551,9 @@ class Servicio:
                 if envio is None:
                     return
             estado = str(envio.get("status") or "")
-            limite = textos.limite_despacho(envio, self.cfg.zona)
-            if limite:
-                reg["limite"] = limite          # el día de dejarlo en la agencia (o de la colecta)
+            if not reg.get("limite"):
+                self._con_plazos(reg["envio"], envio, reg)
+            cambio = self._anotar_limite(reg, envio)
             if textos.logistica(envio) == "fulfillment":
                 reg["etiqueta"] = "full"
             elif estado in FINALES:
@@ -469,15 +566,13 @@ class Servicio:
                 log.info("La etiqueta del envío %s ya se imprimió desde Mercado Libre.", clave)
             elif antes == "pendiente":
                 reg["etiqueta"] = "lista"
-        if not avisada or reg.get("etiqueta") == antes:
-            return
+        if not avisada or (reg.get("etiqueta") == antes and not cambio):
+            return              # sigue igual; con cambio, ya se supo hasta cuándo se despacha y va a su tarjeta
         if antes == "pendiente" and reg["etiqueta"] == "lista" and reg.get("msg") and \
                 self.reloj() - float(reg.get("avisada_en") or 0) > MIN_MISMO_MENSAJE * 60:
             # ya pasó un rato desde el aviso: el botón llega en un mensaje nuevo, para que lo veas
             self.tg.editar(reg["msg"], f"{reg['texto']}\n\n🏷️ Su etiqueta ya salió: te la mandé en otro mensaje.")
-            lineas = str(reg.get("resumen") or "").split("\n")
-            if reg.get("limite"):
-                lineas.insert(max(len(lineas) - 1, 0), f"Despacha a más tardar: {reg['limite']}")
+            lineas = textos.con_limite(reg.get("resumen"), reg.get("limite")).split("\n")
             reg["texto"] = "\n".join(["🏷️ Ya puedes imprimir la etiqueta"] + [x for x in lineas if x])
             self._redibujar(clave, reg, nuevo=True)
             return
@@ -507,19 +602,22 @@ class Servicio:
             if envio is None:
                 sin_ver += 1
                 continue
-            estado, sub = str(envio.get("status") or ""), str(envio.get("substatus") or "")
-            if (textos.logistica(envio) == "fulfillment" or estado in FINALES
-                    or (estado == "ready_to_ship" and sub in EN_PAQUETERIA)):
+            if _ya_salio(envio):
                 if reg is not None:
                     reg["despachado"] = True
                 continue
-            if estado != "ready_to_ship":
+            if str(envio.get("status") or "") != "ready_to_ship":
                 etiqueta = "Mercado Libre aún no libera su etiqueta"
             elif _ya_impresa(envio):
                 etiqueta = "etiqueta impresa"
             else:
                 etiqueta = "falta imprimir su etiqueta"
+            self._con_plazos(v.envio, envio)
             limite = textos.dia_despacho(envio, self.cfg.zona)
+            if reg is not None and limite is not None:
+                reg["dia"] = limite.isoformat()
+            elif reg is not None:
+                limite = _dia(reg.get("dia"))       # hoy Mercado Libre no lo dijo: vale el día que ya se sabía
             paquete = (v, limite, etiqueta)
             if limite is None or limite > hoy_dia:
                 despues.append(paquete)
@@ -532,8 +630,8 @@ class Servicio:
 
     def recordatorio(self):
         """El recordatorio de despacho: una vez al día, a partir de recordatorio_hora (y no más de
-        HORAS_RECORDATORIO después, por si el add-on arranca tarde). Solo llega si hay paquetes para hoy o
-        atrasados."""
+        HORAS_RECORDATORIO después, por si el add-on arranca tarde). Solo llega si hay paquetes para hoy, atrasados
+        o alguno del que Mercado Libre no dijo para cuándo es (ese hay que revisarlo allá)."""
         hora = self.cfg.recordatorio_hora
         if not hora or not self.ml.autorizado:
             return
@@ -565,9 +663,11 @@ class Servicio:
             return
         self.meta[clave] = self._hoy()
         self.meta.pop("recordatorio_intento", None)
-        if hoy or atrasados:
+        dudosos = textos.sin_fecha(despues)
+        if hoy or atrasados or dudosos:
             self.tg.enviar(textos.aviso_despachos(hoy, atrasados, despues, sin_ver), sonido=self.cfg.sonido)
-            log.info("Recordatorio de despacho: %d para hoy, %d atrasado(s).", len(hoy), len(atrasados))
+            log.info("Recordatorio de despacho: %d para hoy, %d atrasado(s), %d sin fecha.", len(hoy),
+                     len(atrasados), len(dudosos))
         else:
             log.info("Recordatorio de despacho: hoy no hay paquetes por despachar.")
         self.estado.guardar()
@@ -581,7 +681,7 @@ class Servicio:
         except ErrorMl as e:
             return f"No pude ver tus envíos: {e}"
         texto = textos.aviso_despachos(hoy, atrasados, despues, sin_ver)
-        if hoy or atrasados:
+        if hoy or atrasados or textos.sin_fecha(despues):
             return texto
         return "Hoy no tienes paquetes por despachar." + (f"\n\n{texto}" if texto else "")
 

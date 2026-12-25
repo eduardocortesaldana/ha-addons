@@ -61,15 +61,22 @@ def dia(dt):
     return f"{DIAS[dt.weekday()]} {dt.day} {MESES[dt.month - 1]}"
 
 
+def _dia_entero(dt, zona):
+    """Si la fecha dice un día y no una hora, ese día; si no, None. A medianoche es ese día tal cual (pasarla a la
+    hora de la casa la movería a la noche anterior), y a las 23:59 es «hasta que acabe» ese día."""
+    if (dt.hour, dt.minute, dt.second) == (0, 0, 0) or (dt.hour, dt.minute) == (23, 59):
+        return dt.date()
+    local = dt.astimezone(zona)
+    return local.date() if (local.hour, local.minute) == (23, 59) else None
+
+
 def fecha_limite(iso, zona):
-    """«lun 21 dic, 14:00» en la hora de la casa. Si la fecha viene a medianoche es un día, no una hora: se deja ese
-    día tal cual (pasarla a la hora de la casa la movería a la noche anterior)."""
+    """«lun 21 dic, 14:00» en la hora de la casa, o solo «lun 21 dic» si la fecha dice un día y no una hora."""
     dt = _fecha(iso)
     if dt is None:
         return ""
-    if (dt.hour, dt.minute, dt.second) == (0, 0, 0):
-        return dia(dt)
-    return dia_hora(dt.astimezone(zona))
+    entero = _dia_entero(dt, zona)
+    return dia(entero) if entero else dia_hora(dt.astimezone(zona))
 
 
 def cuando(seg, zona):
@@ -97,19 +104,49 @@ def logistica(envio):
     return str(envio.get("logistic_type") or "")
 
 
-def _iso_despacho(envio):
-    """La fecha límite de despacho tal como la da el envío ("" si no la dice): estimated_handling_limit o, si
-    Mercado Libre retiene la etiqueta, el día en que la libera (buffering), que es el día de despacho."""
+def _despacho(envio):
+    """(de dónde sale, fecha) del día límite de despacho tal como lo da Mercado Libre; ("", "") si no lo dice. Por
+    orden: el límite que trae el envío («envio») o el de sus plazos («plazos»), que es estimated_handling_limit; su
+    plazo máximo de despacho («sla»); y, si Mercado Libre retiene la etiqueta, el día en que la libera
+    («buffering»), que es el día de despacho. Los plazos (/shipments/…/lead_time) y el plazo de despacho
+    (/shipments/…/sla) se piden aparte: el servicio los deja dentro del mismo envío, en «_plazos» y «_sla»."""
     if not isinstance(envio, dict):
-        return ""
-    for fuente in (envio.get("lead_time"), envio.get("shipping_option")):
-        if not isinstance(fuente, dict):
-            continue
-        for clave in ("estimated_handling_limit", "buffering"):
-            d = fuente.get(clave)
-            if isinstance(d, dict) and d.get("date") and _fecha(d["date"]) is not None:
-                return str(d["date"])
-    return ""
+        return "", ""
+
+    def fecha(fuente, clave):
+        d = fuente.get(clave) if isinstance(fuente, dict) else None
+        return str(d["date"]) if isinstance(d, dict) and d.get("date") and _fecha(d["date"]) is not None else ""
+
+    fuentes = (("envio", envio.get("lead_time")), ("envio", envio.get("shipping_option")),
+               ("plazos", envio.get("_plazos")))
+    for nombre, fuente in fuentes:
+        if fecha(fuente, "estimated_handling_limit"):
+            return nombre, fecha(fuente, "estimated_handling_limit")
+    sla = envio.get("_sla")
+    if isinstance(sla, dict) and sla.get("expected_date") and _fecha(sla["expected_date"]) is not None:
+        return "sla", str(sla["expected_date"])
+    for _, fuente in fuentes:
+        if fecha(fuente, "buffering"):
+            return "buffering", fecha(fuente, "buffering")
+    return "", ""
+
+
+def fuente_despacho(envio):
+    """De dónde sale el día límite de despacho de ese envío: «envio», «plazos», «sla» o «buffering»; "" si no lo
+    dice."""
+    return _despacho(envio)[0]
+
+
+def limite_propio(envio):
+    """El día límite de despacho que Mercado Libre le puso al envío (estimated_handling_limit); "" si no lo trae.
+    El envío a secas no siempre lo dice: donde viene seguro es en sus plazos (/shipments/…/lead_time)."""
+    nombre, fecha = _despacho(envio)
+    return fecha if nombre in ("envio", "plazos") else ""
+
+
+def _iso_despacho(envio):
+    """La fecha límite de despacho tal como la da Mercado Libre; "" si no la dice."""
+    return _despacho(envio)[1]
 
 
 def limite_despacho(envio, zona):
@@ -119,13 +156,25 @@ def limite_despacho(envio, zona):
 
 def dia_despacho(envio, zona):
     """El día límite de despacho como fecha (para saber si es hoy, ya pasó o falta); None si el envío no lo dice.
-    Igual que en fecha_limite: a medianoche es ese día tal cual; con hora, el día en la hora de la casa."""
+    Igual que en fecha_limite: si la fecha dice un día, ese día tal cual; con hora, el día en la hora de la casa."""
     dt = _fecha(_iso_despacho(envio))
     if dt is None:
         return None
-    if (dt.hour, dt.minute, dt.second) == (0, 0, 0):
-        return dt.date()
-    return dt.astimezone(zona).date()
+    return _dia_entero(dt, zona) or dt.astimezone(zona).date()
+
+
+RENGLON_LIMITE = "Despacha a más tardar: "
+
+
+def con_limite(texto, limite):
+    """El texto de una venta con su renglón «Despacha a más tardar» puesto (o cambiado): va antes del número de la
+    venta, como en el aviso. Sirve para cuando Mercado Libre lo dice después de que ya salió el aviso."""
+    lineas = [x for x in str(texto or "").split("\n") if not x.startswith(RENGLON_LIMITE)]
+    if not limite:
+        return "\n".join(lineas)
+    donde = next((i for i, x in enumerate(lineas) if x.startswith(("Venta #", "Ventas #"))), len(lineas))
+    lineas.insert(donde, f"{RENGLON_LIMITE}{limite}")
+    return "\n".join(lineas)
 
 
 def _productos(v, con_sku=True):
@@ -154,7 +203,7 @@ def aviso_venta(v, limite, nota):
     if v.total:
         lineas.append(f"Total: {dinero(v.total)}")
     if limite:
-        lineas.append(f"Despacha a más tardar: {limite}")
+        lineas.append(f"{RENGLON_LIMITE}{limite}")
     lineas.append(_numero(v))
     if nota:
         lineas += ["", nota]
@@ -231,7 +280,7 @@ def libera(envio, zona):
     """Cuándo libera Mercado Libre una etiqueta retenida (substatus «buffered»): «mié 24 dic»; "" si no lo dice."""
     if not isinstance(envio, dict) or str(envio.get("substatus") or "") != "buffered":
         return ""
-    for fuente in (envio.get("lead_time"), envio.get("shipping_option")):
+    for fuente in (envio.get("lead_time"), envio.get("shipping_option"), envio.get("_plazos")):
         if isinstance(fuente, dict) and isinstance(fuente.get("buffering"), dict):
             texto = fecha_limite(fuente["buffering"].get("date"), zona)
             if texto:
@@ -269,9 +318,14 @@ def _paquetes(n):
     return "1 paquete" if n == 1 else f"{n} paquetes"
 
 
+def sin_fecha(despues):
+    """De los paquetes que no son de hoy ni van atrasados, los que Mercado Libre no dijo para cuándo son."""
+    return [x for x in despues if x[1] is None]
+
+
 def aviso_despachos(hoy, atrasados, despues, sin_ver=0):
     """El recordatorio de despacho. Cada lista trae (venta, día límite o None, cómo va su etiqueta). "" si no hay
-    nada que decir."""
+    nada que decir. Los que vienen sin día no se pueden acomodar: van aparte, uno por uno, para que los revises."""
     def renglon(v, dia_limite, etiqueta, atrasado=False):
         partes = [_que(v)]
         if v.comprador:
@@ -287,16 +341,19 @@ def aviso_despachos(hoy, atrasados, despues, sin_ver=0):
     if atrasados:
         cabeza = f"⚠️ Atrasados: {len(atrasados)}" if hoy else f"⚠️ Tienes {_paquetes(len(atrasados))} sin despachar"
         bloques.append([cabeza] + [renglon(*x, atrasado=True) for x in atrasados])
-    if despues:
-        por_dia = {}
-        for _, dia_limite, _ in despues:
+    dudosos = sin_fecha(despues)
+    if dudosos:
+        bloques.append([f"❓ Sin fecha de despacho: {_paquetes(len(dudosos))}. Mercado Libre no me dijo para cuándo; "
+                        "revísalo allá."] + [renglon(*x) for x in dudosos])
+    por_dia = {}
+    for _, dia_limite, _ in despues:
+        if dia_limite is not None:
             por_dia[dia_limite] = por_dia.get(dia_limite, 0) + 1
-        con_fecha = sorted((d, n) for d, n in por_dia.items() if d is not None)
+    if por_dia:
+        con_fecha = sorted(por_dia.items())
         trozos = [f"{n} para el {dia(d)}" for d, n in con_fecha[:5]]
         if len(con_fecha) > 5:
             trozos.append(f"{sum(n for _, n in con_fecha[5:])} más adelante")
-        if por_dia.get(None):
-            trozos.append(f"{por_dia[None]} sin fecha")
         bloques.append(["Después: " + ", ".join(trozos) + "."])
     if sin_ver:
         bloques.append([f"⚠️ No pude revisar {sin_ver} envío(s); míralos en Mercado Libre."])

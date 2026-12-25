@@ -46,7 +46,9 @@ Mercado Libre no sabe si una etiqueta salió en papel: la cuenta como impresa en
 
 ### La fecha de despacho
 
-«Despacha a más tardar» sale del envío en Mercado Libre (`lead_time.estimated_handling_limit`): es el día en que tienes que dejar el paquete en la agencia (o en que pasa la colecta). Si viene sin hora, el aviso pone solo el día. Cuando Mercado Libre retiene una etiqueta (`buffered`), la fecha que trae es el día de despacho, y ese día la libera.
+«Despacha a más tardar» es el día en que tienes que dejar el paquete en la agencia (o en que pasa la colecta). El envío casi nunca lo trae, así que el add-on se lo pregunta a Mercado Libre en tres lugares, por orden: el envío (`lead_time.estimated_handling_limit`), sus plazos (`/shipments/…/lead_time`) y su plazo máximo de despacho (`/shipments/…/sla`). Si viene sin hora, el aviso pone solo el día.
+
+Si Mercado Libre todavía no lo dice cuando sale el aviso, el add-on le vuelve a preguntar cada 30 minutos y lo pone en el mismo mensaje, sin sonar otra vez. Cuando Mercado Libre retiene una etiqueta (`buffered`) y no dice más, la fecha que trae es el día en que la libera, que es el día de despacho.
 
 ### El recordatorio de despacho
 
@@ -63,7 +65,8 @@ Cada mañana, a la hora de `recordatorio_hora` (como viene, las 8:00), te llega 
 Después: 1 para el mié 23 dic.
 ```
 
-- Solo llega si hay algo para hoy o atrasado. Suena como el aviso de venta.
+- Solo llega si hay algo para hoy, atrasado o sin fecha. Suena como el aviso de venta.
+- Si Mercado Libre no dice para cuándo es un paquete, sale aparte («❓ Sin fecha de despacho»), con su renglón, para que lo revises allá.
 - Cuenta todas tus ventas pagadas de los últimos 20 días, también las de antes de instalar el add-on. Lo que ya dejaste en la agencia (o ya recogió la colecta) no aparece.
 - «Hoy» es el día límite que da Mercado Libre: tienes todo ese día para despachar y al día siguiente lo marca como demorado.
 - Si el add-on arranca más de 6 horas después de la hora, ese día ya no lo manda. Con `recordatorio_hora` vacío, no hay recordatorio.
@@ -238,7 +241,8 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 - **«no puedo avisarte del stock»:** a la app le falta el permiso «Publicación y sincronización» en Lectura. Dáselo en el portal (tu app → «Editar»), mándale `/stock` al bot y, si sigue igual, `/autorizar`. Si no quieres avisos de stock, pon `stock_minimo` en 0.
 - **La cuenta de una pieza no cuadra:** ponle el número que contaste (`/piezas polipropileno 38`) y revisa con `/piezas` que cada publicación use lo que debe. Lo que más la mueve: ventas por fuera de Mercado Libre, devoluciones y una receta mal entendida.
 - **Una publicación sale con «no sé qué usa» o con ❓:** su título no nombra la pieza como tú la llamaste (por ejemplo, dice «PP» y la pieza es «polipropileno»). Dile qué usa con `/receta`.
-- **No llegó el recordatorio:** solo llega si hay paquetes para hoy o atrasados; pregúntale `/despachos`. El registro dice cada mañana si lo mandó o si no había nada.
+- **No llegó el recordatorio:** solo llega si hay paquetes para hoy, atrasados o sin fecha; pregúntale `/despachos`. El registro dice cada mañana si lo mandó o si no había nada.
+- **Un aviso salió sin «Despacha a más tardar»:** Mercado Libre todavía no decía el día. El add-on le vuelve a preguntar cada 30 minutos y lo pone en el mismo mensaje; con `/despachos` lo ves al momento. El registro dice de dónde lo sacó («Envío …: se despacha a más tardar el …») o que Mercado Libre no lo dice.
 
 ## Seguridad
 
