@@ -182,6 +182,36 @@ def test_envio_pide_el_formato_nuevo(ml):
     assert url == "https://api.mercadolibre.com/shipments/5" and cabeceras["x-format-new"] == "true"
 
 
+def test_plazos_del_envio(ml):
+    plazos = {"option_id": 7, "estimated_handling_limit": {"date": "2026-12-28T00:00:00.000-06:00"}}
+    ml.sesion_falsa.para_get.append(Resp(200, plazos))
+    assert ml.plazos(5) == plazos
+    url, _, cabeceras = ml.sesion_falsa.gets[0]
+    assert url == "https://api.mercadolibre.com/shipments/5/lead_time" and cabeceras["x-format-new"] == "true"
+    ml.sesion_falsa.para_get.append(Resp(200, {"lead_time": plazos}))
+    assert ml.plazos(5) == plazos                        # por si un día vienen envueltos
+    ml.sesion_falsa.para_get.append(Resp(200, ["no", "es", "esto"]))
+    with pytest.raises(ErrorMl, match="plazos"):
+        ml.plazos(5)
+    ml.sesion_falsa.para_get.append(Resp(404, {"message": "not found"}))
+    with pytest.raises(ErrorMl, match="respuesta 404"):
+        ml.plazos(5)
+
+
+def test_plazo_de_despacho_del_envio(ml):
+    sla = {"status": "on_time", "service": "drop_off", "expected_date": "2026-12-28T23:59:59-06:00"}
+    ml.sesion_falsa.para_get.append(Resp(200, sla))
+    assert ml.sla(5) == sla
+    url, _, cabeceras = ml.sesion_falsa.gets[0]
+    assert url == "https://api.mercadolibre.com/shipments/5/sla" and cabeceras["x-format-new"] == "true"
+    ml.sesion_falsa.para_get.append(Resp(403, {"message": "forbidden"}))
+    with pytest.raises(SinPermiso):
+        ml.sla(5)
+    ml.sesion_falsa.para_get.append(Resp(200, "on_time"))
+    with pytest.raises(ErrorMl, match="plazo de despacho"):
+        ml.sla(5)
+
+
 def test_etiqueta_en_pdf(ml):
     ml.sesion_falsa.para_get.append(Resp(200, content=PDF))
     assert ml.etiqueta(40000000001) == PDF

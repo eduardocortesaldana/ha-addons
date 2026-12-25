@@ -213,6 +213,22 @@ class MercadoLibre:
             raise ErrorMl("el envío no vino como se esperaba")
         return d
 
+    def plazos(self, envio_id):
+        """Los plazos de un envío (/shipments/…/lead_time). Ahí viene el día límite de despacho
+        (estimated_handling_limit), que el envío a secas no siempre trae."""
+        d = self._json(f"/shipments/{int(envio_id)}/lead_time", cabeceras={"x-format-new": "true"})
+        if not isinstance(d, dict):
+            raise ErrorMl("los plazos del envío no vinieron como se esperaba")
+        return d["lead_time"] if isinstance(d.get("lead_time"), dict) else d
+
+    def sla(self, envio_id):
+        """El plazo máximo de despacho de un envío (/shipments/…/sla): expected_date es hasta cuándo hay que
+        despacharlo."""
+        d = self._json(f"/shipments/{int(envio_id)}/sla", cabeceras={"x-format-new": "true"})
+        if not isinstance(d, dict):
+            raise ErrorMl("el plazo de despacho del envío no vino como se esperaba")
+        return d
+
     def publicaciones(self, vendedor, maximo=1000):
         """Los números de todas tus publicaciones (activas, pausadas y finalizadas). Pide el permiso de
         publicaciones."""

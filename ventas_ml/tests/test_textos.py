@@ -17,6 +17,13 @@ def test_fecha_limite_con_hora_pasa_a_la_hora_de_la_casa():
     assert textos.fecha_limite("2026-12-22T15:30:00Z", ZONA) == "mar 22 dic, 09:30"
 
 
+def test_fecha_limite_al_final_del_dia_es_un_dia():
+    assert textos.fecha_limite("2026-12-28T23:59:59-06:00", ZONA) == "lun 28 dic"
+    assert textos.fecha_limite("2026-12-29T05:59:59Z", ZONA) == "lun 28 dic"          # las 23:59 de la casa
+    assert textos.fecha_limite("2026-12-28T23:59:59.000-03:00", ZONA) == "lun 28 dic"  # ese día tal cual
+    assert textos.fecha_limite("2026-12-28T23:58:00-06:00", ZONA) == "lun 28 dic, 23:58"
+
+
 def test_fechas_que_no_se_entienden():
     assert textos.fecha_limite("", ZONA) == "" and textos.fecha_limite("mañana", ZONA) == ""
     assert textos.fecha_limite("2026-12-22T15:30:00", ZONA) == ""     # sin zona no se sabe la hora
@@ -29,6 +36,67 @@ def test_limite_del_envio_en_el_formato_viejo():
     assert textos.limite_despacho({"lead_time": {"buffering": {"date": "2026-12-24T00:00:00.000-06:00"}}},
                                   ZONA) == "jue 24 dic"
     assert textos.limite_despacho(None, ZONA) == "" and textos.limite_despacho({}, ZONA) == ""
+
+
+SIN_LIMITE = {"status": "ready_to_ship", "substatus": "ready_to_print",
+              "lead_time": {"option_id": 7, "estimated_delivery_time": {"date": "2026-12-30T00:00:00.000-06:00",
+                                                                        "pay_before": "2026-12-25T00:00:00.000-06:00"}}}
+
+
+def test_envio_que_no_dice_hasta_cuando_se_despacha():
+    assert textos.limite_despacho(SIN_LIMITE, ZONA) == "" and textos.dia_despacho(SIN_LIMITE, ZONA) is None
+    assert textos.fuente_despacho(SIN_LIMITE) == "" and textos.limite_propio(SIN_LIMITE) == ""
+    assert textos.fuente_despacho(None) == "" and textos.limite_propio(None) == ""
+
+
+def test_limite_en_los_plazos_del_envio():
+    envio = {**SIN_LIMITE, "_plazos": {"estimated_handling_limit": {"date": "2026-12-28T00:00:00.000-06:00"}}}
+    assert textos.limite_despacho(envio, ZONA) == "lun 28 dic" and textos.fuente_despacho(envio) == "plazos"
+    assert textos.limite_propio(envio) == "2026-12-28T00:00:00.000-06:00"
+    propio = {"lead_time": {"estimated_handling_limit": {"date": "2026-12-23T00:00:00.000-06:00"}},
+              "_plazos": envio["_plazos"]}
+    assert textos.limite_despacho(propio, ZONA) == "mié 23 dic" and textos.fuente_despacho(propio) == "envio"
+
+
+def test_limite_en_el_plazo_de_despacho():
+    from datetime import date
+    envio = {**SIN_LIMITE, "_plazos": {"option_id": 7}, "_sla": {"status": "on_time",
+                                                                 "expected_date": "2026-12-28T23:59:59-06:00"}}
+    assert textos.limite_despacho(envio, ZONA) == "lun 28 dic" and textos.fuente_despacho(envio) == "sla"
+    assert textos.dia_despacho(envio, ZONA) == date(2026, 12, 28) and textos.limite_propio(envio) == ""
+    con_hora = {"_sla": {"expected_date": "2026-12-28T14:00:00-06:00"}}
+    assert textos.limite_despacho(con_hora, ZONA) == "lun 28 dic, 14:00"
+    assert textos.limite_despacho({"_sla": {"expected_date": "pronto"}}, ZONA) == ""
+    assert textos.limite_despacho({"_sla": "on_time"}, ZONA) == ""
+
+
+def test_que_fecha_manda_cuando_hay_varias():
+    liberan = {"buffering": {"date": "2026-12-26T00:00:00.000-06:00"}}
+    sla = {"expected_date": "2026-12-28T23:59:59-06:00"}
+    plazos = {"estimated_handling_limit": {"date": "2026-12-29T00:00:00.000-06:00"}, **liberan}
+    # el límite de despacho manda sobre el plazo (sla), y el plazo sobre el día en que liberan la etiqueta
+    assert textos.limite_despacho({"lead_time": liberan, "_sla": sla, "_plazos": plazos}, ZONA) == "mar 29 dic"
+    assert textos.limite_despacho({"lead_time": liberan, "_sla": sla}, ZONA) == "lun 28 dic"
+    assert textos.fuente_despacho({"lead_time": liberan}) == "buffering"
+    assert textos.fuente_despacho({"_plazos": liberan}) == "buffering"
+    assert textos.limite_despacho({"_plazos": liberan}, ZONA) == "sáb 26 dic"
+
+
+def test_poner_el_limite_en_un_aviso_que_ya_salio():
+    v = venta(titulo="Filtro")
+    aviso = textos.aviso_venta(v, "", "")
+    assert "Despacha a más tardar" not in aviso
+    con = textos.con_limite(aviso, "lun 28 dic")
+    assert con == textos.aviso_venta(v, "lun 28 dic", "")                     # queda como si hubiera salido así
+    assert con.split("\n")[-2:] == ["Despacha a más tardar: lun 28 dic", "Venta #5"]
+    otro = textos.con_limite(con, "mar 29 dic")                              # lo cambia, no lo repite
+    assert otro.count("Despacha a más tardar") == 1 and "Despacha a más tardar: mar 29 dic" in otro
+    assert textos.con_limite(con, "") == aviso
+    carrito = venta(ordenes=(5, 6))
+    assert textos.con_limite(textos.aviso_venta(carrito, "", "nota"), "lun 28 dic") == \
+        textos.aviso_venta(carrito, "lun 28 dic", "nota")
+    assert textos.con_limite("sin número", "lun 28 dic") == "sin número\nDespacha a más tardar: lun 28 dic"
+    assert textos.con_limite(None, "") == ""
 
 
 def test_dinero():
@@ -119,6 +187,9 @@ def test_cuando_libera_una_etiqueta_retenida():
     assert textos.libera(retenida, ZONA) == "mié 23 dic"
     assert textos.libera({**retenida, "substatus": "ready_to_print"}, ZONA) == ""
     assert textos.libera(None, ZONA) == ""
+    en_plazos = {"status": "pending", "substatus": "buffered", "lead_time": {"option_id": 7},
+                 "_plazos": {"buffering": {"date": "2026-12-26T00:00:00.000-06:00"}}}
+    assert textos.libera(en_plazos, ZONA) == "sáb 26 dic"
 
 
 def test_resumen_de_la_venta():
@@ -136,6 +207,9 @@ def test_dia_de_despacho():
                                ZONA) == date(2026, 12, 23)
     assert textos.dia_despacho({"lead_time": {"estimated_handling_limit": {"date": "mañana"}}}, ZONA) is None
     assert textos.dia_despacho(None, ZONA) is None
+    assert textos.dia_despacho({"_sla": {"expected_date": "2026-12-29T05:59:59Z"}}, ZONA) == date(2026, 12, 28)
+    assert textos.dia_despacho({"_plazos": {"estimated_handling_limit": {"date": "2026-12-28T00:00:00.000-06:00"}}},
+                               ZONA) == date(2026, 12, 28)
 
 
 def test_aviso_de_despachos():
@@ -149,10 +223,29 @@ def test_aviso_de_despachos():
         "• Filtro Polipropileno × 1 · Ana Ruiz · era para el vie 18 dic · etiqueta impresa"]
     assert textos.aviso_despachos([(carrito, date(2026, 12, 21), "etiqueta impresa")], [], []).split("\n")[1] == \
         "• Filtro A × 2 y 2 más · etiqueta impresa"
-    despues = [(v, date(2026, 12, 22 + i), "x") for i in range(7)] + [(v, date(2026, 12, 22), "x"), (v, None, "x")]
+    despues = [(v, date(2026, 12, 22 + i), "x") for i in range(7)] + [(v, date(2026, 12, 22), "x")]
     assert textos.aviso_despachos([], [], despues) == (
         "Después: 2 para el mar 22 dic, 1 para el mié 23 dic, 1 para el jue 24 dic, 1 para el vie 25 dic, "
-        "1 para el sáb 26 dic, 2 más adelante, 1 sin fecha.")
+        "1 para el sáb 26 dic, 2 más adelante.")
+
+
+def test_aviso_de_despachos_con_paquetes_sin_fecha():
+    from datetime import date
+    v = venta(titulo="Filtro Polipropileno")
+    otro = venta(titulo="Sal en grano 25 kg", comprador="Luis Mora")
+    despues = [(v, None, "falta imprimir su etiqueta"), (otro, date(2026, 12, 23), "etiqueta impresa")]
+    assert textos.sin_fecha(despues) == [despues[0]] and textos.sin_fecha([]) == []
+    assert textos.aviso_despachos([], [], despues).split("\n") == [
+        "❓ Sin fecha de despacho: 1 paquete. Mercado Libre no me dijo para cuándo; revísalo allá.",
+        "• Filtro Polipropileno × 1 · Ana Ruiz · falta imprimir su etiqueta",
+        "",
+        "Después: 1 para el mié 23 dic."]
+    hoy = [(otro, date(2026, 12, 21), "etiqueta impresa")]
+    assert textos.aviso_despachos(hoy, [], [despues[0], despues[0]]).split("\n")[0:4] == [
+        "📦 Hoy despachas 1 paquete",
+        "• Sal en grano 25 kg × 1 · Luis Mora · etiqueta impresa",
+        "",
+        "❓ Sin fecha de despacho: 2 paquetes. Mercado Libre no me dijo para cuándo; revísalo allá."]
 
 
 def test_nombre_de_la_publicacion():

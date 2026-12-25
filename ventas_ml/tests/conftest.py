@@ -40,6 +40,36 @@ def envio(status="ready_to_ship", substatus="ready_to_print", tipo="cross_dockin
             "lead_time": {"estimated_handling_limit": {"date": limite}}}
 
 
+ENTREGA = {"type": "known_frame", "date": "2026-12-30T00:00:00.000-06:00", "unit": "hour", "shipping": 48,
+           "handling": 24, "pay_before": "2026-12-25T00:00:00.000-06:00"}
+
+
+def envio_sin_limite(status="ready_to_ship", substatus="ready_to_print", tipo="xd_drop_off"):
+    """Un envío que no dice hasta cuándo se despacha: sus plazos (lead_time) solo traen el servicio y la entrega al
+    comprador. El día límite de despacho hay que pedirlo aparte (/shipments/…/lead_time o /shipments/…/sla)."""
+    return {"id": 1, "status": status, "substatus": substatus, "logistic": {"mode": "me2", "type": tipo},
+            "lead_time": {"option_id": 7, "shipping_method": {"id": 1, "type": "standard", "deliver_to": "address"},
+                          "currency_id": "MXN", "cost": 0, "cost_type": "free", "service_id": 2,
+                          "estimated_delivery_time": dict(ENTREGA)}}
+
+
+def plazos(limite="2026-12-28T00:00:00.000-06:00", liberan=None):
+    """Lo que contesta /shipments/…/lead_time: lo del envío más los días límite. liberan: el día en que Mercado
+    Libre suelta una etiqueta retenida (buffering)."""
+    d = {"option_id": 7, "service_id": 2, "estimated_delivery_time": dict(ENTREGA),
+         "estimated_delivery_limit": {"date": "2027-01-04T00:00:00.000-06:00"},
+         "estimated_handling_limit": {"date": limite}}
+    if liberan:
+        d["buffering"] = {"date": liberan}
+    return d
+
+
+def sla(hasta="2026-12-28T23:59:59-06:00"):
+    """Lo que contesta /shipments/…/sla."""
+    return {"status": "on_time", "service": "drop_off", "expected_date": hasta,
+            "last_updated": "2026-12-25T17:35:00Z"}
+
+
 def publicacion(numero, titulo, cantidad, status="active", sub_status=(), variantes=None, producto=None, kit=None):
     """Una publicación como la devuelve /items/…; variantes: [(id, "Blanco", cantidad), …]. producto: su user
     product (si no se dice, uno propio); kit: los productos que arman un kit de Mercado Libre, [(producto, cuántos),
@@ -69,6 +99,9 @@ class MLFalso:
         self.bajadas = []
         self.canjes = []
         self.vistos = []         # los envíos por los que se preguntó, en orden
+        self.plazos_de = {}      # número de envío -> sus plazos (/lead_time) o una excepción; sin eso, 404
+        self.sla_de = {}         # número de envío -> su plazo de despacho (/sla) o una excepción; sin eso, 404
+        self.pedidos = []        # ("plazos" o "sla", número de envío) de cada vez que se preguntó, en orden
         self.items = {}          # número de publicación -> publicación
         self.consultadas = []    # las publicaciones por las que se preguntó, en orden
         self.sin_permiso = False        # la app no tiene el permiso de publicaciones
@@ -112,6 +145,22 @@ class MLFalso:
         if e is None:
             raise ErrorMl("respuesta 404 en /shipments")
         return dict(e)
+
+    def _aparte(self, que, guardado, envio_id):
+        self._revisar()
+        self.pedidos.append((que, envio_id))
+        d = guardado.get(envio_id)
+        if d is None:
+            raise ErrorMl(f"respuesta 404 en /shipments/{envio_id}/{que}")
+        if isinstance(d, Exception):
+            raise d
+        return dict(d)
+
+    def plazos(self, envio_id):
+        return self._aparte("plazos", self.plazos_de, envio_id)
+
+    def sla(self, envio_id):
+        return self._aparte("sla", self.sla_de, envio_id)
 
     def etiqueta(self, envio_id):
         self._revisar()

@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.4.2
+
+- **El aviso de la venta ya dice hasta cuándo se despacha.** En la práctica el envío llega sin ese día: hay que pedírselo aparte a Mercado Libre. Ahora el add-on lo pide a los plazos del envío (`/shipments/…/lead_time`) y, si tampoco viene ahí, a su plazo máximo de despacho (`/shipments/…/sla`).
+- Si Mercado Libre todavía no lo dice cuando sale el aviso, le vuelve a preguntar cada 30 minutos y pone «Despacha a más tardar» en el mismo mensaje, sin sonar otra vez. También lo pone en los avisos que salieron sin él, mientras el paquete siga en tus manos.
+- El recordatorio de la mañana y `/despachos` usan ese mismo día. Un paquete del que Mercado Libre no dice para cuándo es ya no pasa en silencio: sale aparte, como «Sin fecha de despacho», para que lo revises allá.
+- El registro dice de dónde salió el día de cada envío («Envío …: se despacha a más tardar el …, según sus plazos»).
+
 ## 0.4.1
 
 - **Kits de Mercado Libre** (los que armas con «Vender en kit»): un kit no tiene stock propio, Mercado Libre lo calcula del de sus productos. Sus piezas ya no se suman otra vez a lo que ofreces, y lo que usa sale de las publicaciones de sus productos. En `/piezas` salen marcados con 🧩.

@@ -1,7 +1,7 @@
 """El recordatorio de despacho de cada mañana y los avisos de stock, con piezas falsas."""
 import logging
 
-from conftest import envio, escribir, orden, publicacion
+from conftest import envio, envio_sin_limite, escribir, orden, plazos, publicacion, sla
 
 from ventas.mercadolibre import ErrorMl
 from ventas.servicio import PERMISO_STOCK
@@ -182,6 +182,69 @@ def test_canceladas_y_de_full_no_entran(mundo):
     mundo.a_las("08:00")
     srv.recordatorio()
     assert mundo.tg.enviados == []
+
+
+def test_recordatorio_con_el_dia_que_viene_en_los_plazos(mundo):
+    srv = preparar(mundo)
+    venta(mundo, 1, 501, envio_sin_limite())
+    mundo.ml.plazos_de[501] = plazos(limite=HOY)
+    venta(mundo, 2, 502, envio_sin_limite(substatus="printed"), titulo="Filtro Carbon Activado",
+          comprador=("José", "Peña"))
+    mundo.ml.plazos_de[502] = {"option_id": 7}
+    mundo.ml.sla_de[502] = sla("2026-12-23T23:59:59-06:00")
+    srv.ciclo()
+    mundo.tg.enviados.clear()
+    mundo.a_las("08:00")
+    srv.recordatorio()
+    (texto, _, _, _), = mundo.tg.enviados
+    assert texto.split("\n") == [
+        "📦 Hoy despachas 1 paquete",
+        "• Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x… × 1 · Ana Ruiz · falta imprimir su etiqueta",
+        "",
+        "Después: 1 para el mié 23 dic."]
+
+
+def test_recordatorio_con_el_dia_que_ya_sabia_si_hoy_no_se_lo_dicen(mundo):
+    srv = preparar(mundo)
+    venta(mundo, 1, 501, envio_sin_limite())
+    mundo.ml.plazos_de[501] = plazos(limite=HOY)
+    srv.ciclo()
+    assert mundo.estado.d["envios"]["501"]["dia"] == "2026-12-21"
+    mundo.tg.enviados.clear()
+    mundo.ml.plazos_de[501] = ErrorMl("no contestó (ConnectionError)")
+    mundo.a_las("08:00")
+    srv.recordatorio()
+    assert mundo.tg.textos[-1].startswith("📦 Hoy despachas 1 paquete\n")
+
+
+def test_recordatorio_de_una_venta_de_antes_del_add_on(mundo):
+    venta(mundo, 1, 501, envio_sin_limite())              # ya estaba cuando arrancó: no se avisó
+    mundo.ml.plazos_de[501] = plazos(limite=HOY)
+    srv = preparar(mundo)
+    mundo.a_las("08:00")
+    srv.recordatorio()
+    assert mundo.tg.textos[-1].startswith("📦 Hoy despachas 1 paquete\n")
+
+
+def test_recordatorio_avisa_de_lo_que_no_tiene_fecha(mundo, caplog):
+    srv = preparar(mundo)
+    venta(mundo, 1, 501, envio_sin_limite())              # Mercado Libre no dice para cuándo, por ningún lado
+    srv.ciclo()
+    mundo.tg.enviados.clear()
+    mundo.a_las("08:00")
+    with caplog.at_level(logging.INFO, logger="ventas"):
+        srv.recordatorio()
+    sin_fecha = ["❓ Sin fecha de despacho: 1 paquete. Mercado Libre no me dijo para cuándo; revísalo allá.",
+                 "• Kit 3 Filtros Polipropileno 5 Micras Purikor 2.5x… × 1 · Ana Ruiz · falta imprimir su etiqueta"]
+    (texto, sonido, _, _), = mundo.tg.enviados
+    assert texto.split("\n") == sin_fecha and sonido is True
+    assert "Recordatorio de despacho: 0 para hoy, 0 atrasado(s), 1 sin fecha." in caplog.text
+    escribir(mundo, srv, "/despachos")
+    assert mundo.tg.textos[-1].split("\n") == sin_fecha   # sin «Hoy no tienes paquetes»: no se sabe
+    mundo.ml.envios[501] = envio_sin_limite(substatus="dropped_off")
+    mundo.a_las("08:00", dia=22)
+    srv.recordatorio()
+    assert len(mundo.tg.enviados) == 2                    # ya lo dejaste: no lo repite al día siguiente
 
 
 def test_comando_despachos(mundo):
