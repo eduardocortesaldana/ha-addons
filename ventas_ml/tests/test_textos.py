@@ -112,7 +112,7 @@ def test_logistica_en_los_dos_formatos():
 def test_nombre_de_la_etiqueta_limpio():
     v = venta(titulo="Filtro 10\" [nuevo] / carbón: block*", comprador="Ana / Ruiz [x]")
     assert textos.nombre_etiqueta(v, "horizontal doble cara") == \
-        "ML Filtro 10 nuevo carbón block x1 - Ana Ruiz x - 700 [horizontal doble cara directo].pdf"
+        "ML Filtro 10 nuevo carbón block x1 - Ana Ruiz x - 700 [horizontal doble cara bn directo].pdf"
 
 
 def test_nombre_de_la_etiqueta_corta_entre_palabras():
@@ -123,8 +123,35 @@ def test_nombre_de_la_etiqueta_corta_entre_palabras():
 def test_opciones_sin_corchetes():
     v = venta()
     assert textos.nombre_etiqueta(v, "horizontal] [doble cara") == \
-        "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara directo].pdf"
-    assert textos.nombre_etiqueta(v, "") == "ML Filtro x1 - Ana Ruiz - 700 [directo].pdf"
+        "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara bn directo].pdf"
+    assert textos.nombre_etiqueta(v, "") == "ML Filtro x1 - Ana Ruiz - 700 [bn directo].pdf"
+
+
+def test_la_etiqueta_va_en_blanco_y_negro_salvo_que_se_pida_color():
+    assert textos.opciones_etiqueta("horizontal doble cara") == "horizontal doble cara bn"
+    assert textos.opciones_etiqueta("") == "bn" and textos.opciones_etiqueta(None) == "bn"
+    assert textos.opciones_etiqueta("[horizontal]") == "horizontal bn"
+    for dicho in ("horizontal doble cara color", "a color", "Colores", "horizontal bn", "B/N doble cara", "byn",
+                  "blanco y negro", "Monocromático", "en gris", "negro", "sin color"):
+        assert textos.opciones_etiqueta(dicho) == textos.opciones_impresion(dicho)      # ya lo dice: se respeta
+    assert textos.opciones_etiqueta("coloreado") == "coloreado bn"                     # no es la palabra «color»
+    assert textos.corchetes("horizontal doble cara") == "horizontal doble cara bn directo"
+    assert textos.corchetes("vertical color") == "vertical color directo"
+    assert textos.corchetes("") == "bn directo"
+
+
+def test_el_nombre_con_las_opciones_de_ahora():
+    viejo = "ML Kit x1 - Ana Ruiz - 7 [horizontal doble cara directo].pdf"
+    nuevo = "ML Kit x1 - Ana Ruiz - 7 [horizontal doble cara bn directo].pdf"
+    assert textos.con_opciones(viejo, "horizontal doble cara") == nuevo
+    assert textos.con_opciones(nuevo, "horizontal doble cara") == nuevo
+    assert textos.con_opciones(viejo, "vertical color") == "ML Kit x1 - Ana Ruiz - 7 [vertical color directo].pdf"
+    assert textos.con_opciones("ML 7.pdf", "") == "ML 7 [bn directo].pdf"
+    assert textos.con_opciones("ML 7", "horizontal") == "ML 7 [horizontal bn directo].pdf"
+    assert textos.con_opciones("", "") == "ML [bn directo].pdf"
+    assert textos.nombre_vez(textos.con_opciones(viejo, "horizontal doble cara"), 2) == \
+        "ML Kit x1 - Ana Ruiz - 7 (2) [horizontal doble cara bn directo].pdf"
+    assert textos.id_aviso(textos.con_opciones(viejo, "horizontal doble cara")) == textos.id_aviso(nuevo)
 
 
 def test_sin_comprador_ni_envio():
@@ -156,9 +183,9 @@ def test_agrupar_por_envio_con_apodo_si_no_hay_nombre():
 
 
 def test_nombre_de_cada_vez():
-    nombre = "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara directo].pdf"
+    nombre = "ML Filtro x1 - Ana Ruiz - 700 [horizontal doble cara bn directo].pdf"
     assert textos.nombre_vez(nombre, 1) == nombre
-    assert textos.nombre_vez(nombre, 3) == "ML Filtro x1 - Ana Ruiz - 700 (3) [horizontal doble cara directo].pdf"
+    assert textos.nombre_vez(nombre, 3) == "ML Filtro x1 - Ana Ruiz - 700 (3) [horizontal doble cara bn directo].pdf"
     assert textos.nombre_vez("ML 700.pdf", 2) == "ML 700 (2).pdf"
 
 

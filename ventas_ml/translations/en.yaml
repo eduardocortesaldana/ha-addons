@@ -43,7 +43,7 @@ configuration:
     description: La carpeta «Imprimir» que revisa Impresión, como la ve el usuario del add-on. El add-on nunca la crea.
   etiqueta_opciones:
     name: Cómo se imprime la etiqueta
-    description: Lo que va entre corchetes en el nombre de la etiqueta para Impresión (horizontal doble cara; se puede agregar bn). El add-on le agrega «directo» para que Impresión la imprima sin mandar su tarjeta.
+    description: Lo que va entre corchetes en el nombre de la etiqueta para Impresión (horizontal doble cara). Sale en blanco y negro; para que salga a color, agrega «color». El add-on le agrega «directo» para que Impresión la imprima sin mandar su tarjeta.
   revisar_cada_min:
     name: Revisar cada (min)
     description: Cada cuántos minutos le pregunta a Mercado Libre por tus ventas.

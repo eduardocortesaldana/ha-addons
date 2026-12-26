@@ -220,7 +220,7 @@ Si algún día Mercado Libre deja de aceptar la autorización (la revocaste, cam
 | `nc_url`, `nc_usuario`, `nc_clave` | Nextcloud, el usuario del add-on y su contraseña de aplicación. Sin `nc_url`, no hay botón para imprimir. |
 | `nc_huella_sha256` | Solo con un certificado propio (autofirmado). Con Let's Encrypt, vacía. |
 | `nc_carpeta` | La carpeta compartida, como la ve el usuario del add-on (`Imprimir`). El add-on nunca la crea. |
-| `etiqueta_opciones` | Cómo se imprime la etiqueta: va entre corchetes en el nombre del archivo, para Impresión. Como viene: `horizontal doble cara`. Se le puede agregar, por ejemplo, `bn`. El add-on le agrega `directo`. |
+| `etiqueta_opciones` | Cómo se imprime la etiqueta: va entre corchetes en el nombre del archivo, para Impresión. Como viene: `horizontal doble cara`. Sale en blanco y negro aunque no lo diga (el add-on le agrega `bn`); para que salga a color, agrégale `color`. El add-on también le agrega `directo`. |
 | `revisar_cada_min` | Cada cuántos minutos le pregunta a Mercado Libre. |
 | `recordatorio_hora` | A qué hora llega el recordatorio de despacho (`08:00`). Vacío = sin recordatorio. |
 | `stock_minimo` | Avisa cuando a una publicación le quedan estas piezas o menos (`5`). `0` = sin avisos de stock. |

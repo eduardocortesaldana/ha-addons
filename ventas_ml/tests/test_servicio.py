@@ -5,7 +5,7 @@ from conftest import PDF, apretar, envio, envio_sin_limite, escribir, orden, pla
 from ventas import textos
 from ventas.mercadolibre import ErrorMl, EtiquetaNoLista
 
-ETIQUETA = "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - {} [horizontal doble cara directo].pdf"
+ETIQUETA = "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - {} [horizontal doble cara bn directo].pdf"
 
 
 def preparar(m, simular=False, nc=True):
@@ -106,6 +106,39 @@ def test_al_apretar_baja_la_etiqueta_y_la_deja_para_impresion(mundo):
     assert mundo.ml.bajadas == [40000000001]               # aunque Mercado Libre ya la vea impresa: fui yo
 
 
+def test_una_etiqueta_anotada_antes_se_imprime_como_dicen_las_opciones_de_ahora(mundo):
+    srv = preparar(mundo)
+    numero = vendida(mundo, srv)
+    reg = mundo.estado.d["envios"]["40000000001"]
+    reg["archivo"] = ETIQUETA.format(40000000001).replace(" bn directo]", " directo]")     # así la anotó la 0.4.2
+    assert "[horizontal doble cara directo]" in reg["archivo"]
+    apretar(mundo, numero, srv)
+    nombre = ETIQUETA.format(40000000001)
+    assert mundo.nc.archivos() == [nombre] and "[horizontal doble cara bn directo]" in nombre
+    assert reg["impresion"]["id"] == textos.id_aviso(nombre)       # y los avisos de Impresión le siguen llegando
+    srv.aviso_impresion({"id": textos.id_aviso(nombre), "estado": "impreso",
+                         "detalle": "2 págs · blanco y negro · doble cara (vuelta por el lado corto) · horizontal"})
+    assert mundo.tg.mensajes[numero]["texto"].split("\n")[-1].startswith("✅ Impresa a las 12:00")
+
+
+def test_la_etiqueta_sale_a_color_solo_si_se_pide(mundo):
+    from dataclasses import replace
+    mundo.cfg = replace(mundo.cfg, etiqueta_opciones="horizontal doble cara color")
+    srv = preparar(mundo)
+    numero = vendida(mundo, srv)
+    apretar(mundo, numero, srv)
+    assert mundo.nc.archivos() == [
+        "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara color directo].pdf"]
+
+
+def test_sin_opciones_la_etiqueta_tambien_va_en_blanco_y_negro(mundo):
+    from dataclasses import replace
+    mundo.cfg = replace(mundo.cfg, etiqueta_opciones="")          # lo de siempre de Impresión, pero sin color
+    srv = preparar(mundo)
+    apretar(mundo, vendida(mundo, srv), srv)
+    assert mundo.nc.archivos() == ["ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [bn directo].pdf"]
+
+
 def test_los_avisos_de_impresion_cambian_la_tarjeta(mundo):
     srv = preparar(mundo)
     numero, aviso = impresa(mundo, srv)
@@ -126,7 +159,7 @@ def test_reimprimir_manda_otro_archivo(mundo):
     numero, aviso = impresa(mundo, srv)
     srv.aviso_impresion({"id": aviso, "estado": "impreso"})
     apretar(mundo, numero, srv)
-    otro = "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 (2) [horizontal doble cara directo].pdf"
+    otro = "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 (2) [horizontal doble cara bn directo].pdf"
     assert sorted(mundo.nc.archivos()) == sorted([ETIQUETA.format(40000000001), otro])
     assert mundo.ml.bajadas == [40000000001, 40000000001]
     nuevo = mundo.estado.d["envios"]["40000000001"]["impresion"]["id"]
@@ -243,7 +276,7 @@ def test_si_nextcloud_falla_se_puede_volver_a_intentar(mundo):
     assert mundo.tg.boton(numero) == ("🔁 Volver a intentar", "imp:40000000001")    # no la da por «impresa fuera»
     apretar(mundo, numero, srv)
     assert mundo.nc.archivos() == [
-        "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 (2) [horizontal doble cara directo].pdf"]
+        "ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 (2) [horizontal doble cara bn directo].pdf"]
 
 
 def test_falta_la_carpeta_no_la_crea(mundo):
@@ -584,7 +617,7 @@ def test_carrito_un_solo_aviso_y_una_etiqueta(mundo):
     assert "• Filtro Polipropileno × 1 (SKU PRKPP)" in texto and "• Filtro Carbon Activado × 1 (SKU PRKCTO)" in texto
     assert "Total: $173.08" in texto and "Ventas #5, #6" in texto
     apretar(mundo, mundo.tg.ultimo()[0], srv)
-    assert mundo.nc.archivos() == ["ML 2 productos - Ana Ruiz - 700 [horizontal doble cara directo].pdf"]
+    assert mundo.nc.archivos() == ["ML 2 productos - Ana Ruiz - 700 [horizontal doble cara bn directo].pdf"]
     assert mundo.ml.bajadas == [700]
 
 
@@ -593,7 +626,7 @@ def test_varias_piezas(mundo):
     numero = vendida(mundo, srv, numero=7, envio_id=701, cantidad=6, titulo="Filtro Polipropileno", total=423.78)
     assert "• Filtro Polipropileno × 6" in mundo.tg.textos[0]
     apretar(mundo, numero, srv)
-    assert mundo.nc.archivos() == ["ML Filtro Polipropileno x6 - Ana Ruiz - 701 [horizontal doble cara directo].pdf"]
+    assert mundo.nc.archivos() == ["ML Filtro Polipropileno x6 - Ana Ruiz - 701 [horizontal doble cara bn directo].pdf"]
 
 
 # ------------------------------------------------------------------ cancelaciones
@@ -789,7 +822,7 @@ def test_hoja_de_prueba_por_el_mismo_camino_que_las_etiquetas(mundo):
     srv.probar()
     numero = mundo.tg.ultimo()[0]
     apretar(mundo, numero, srv)
-    nombre = "Prueba Ventas ML 2026-12-21 12.00.00 [horizontal doble cara directo].pdf"
+    nombre = "Prueba Ventas ML 2026-12-21 12.00.00 [horizontal doble cara bn directo].pdf"
     assert mundo.nc.archivos() == [nombre] and mundo.nc.carpetas["Imprimir"][nombre].startswith(b"%PDF-1.4")
     assert mundo.tg.mensajes[numero]["texto"].endswith("📨 La mandé a la impresora a las 12:00.")
     srv.aviso_impresion({"id": textos.id_aviso(nombre), "estado": "impreso"})

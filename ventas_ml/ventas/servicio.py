@@ -1197,7 +1197,7 @@ class Servicio:
             return
         reg["bajada"] = True            # desde aquí Mercado Libre ya la cuenta como impresa
         reg["veces"] = vez = int(reg.get("veces") or 0) + 1
-        base = reg.get("archivo") or f"ML {clave} [{textos.corchetes(self.cfg.etiqueta_opciones)}].pdf"
+        base = textos.con_opciones(reg.get("archivo") or f"ML {clave}.pdf", self.cfg.etiqueta_opciones)
         nombre = textos.nombre_vez(base, vez)
         problema = self._subir(nombre, pdf)
         if problema:
@@ -1413,7 +1413,7 @@ class Servicio:
         cabeza = "🧪 Hoja de prueba"
         if p.get("estado") == "ofrecida":
             texto = (f"{cabeza}\nAprieta el botón y mando a Impresión una hoja de dos páginas por el mismo camino que "
-                     f"las etiquetas ({self.cfg.etiqueta_opciones or 'como venga en Impresión'}). Aquí te digo cómo "
+                     f"las etiquetas ({textos.opciones_etiqueta(self.cfg.etiqueta_opciones)}). Aquí te digo cómo "
                      "sale. No toca nada en Mercado Libre.")
             return texto, [("🖨️ Imprimir hoja de prueba", "prueba")]
         texto = f"{cabeza}\n\n{self._linea(p, prueba=True)}".strip()
@@ -1438,7 +1438,8 @@ class Servicio:
         self.tg.contestar(cb, "Mandando la hoja de prueba…")
         ahora = datetime.fromtimestamp(self.reloj(), self.cfg.zona)
         nombre = f"Prueba Ventas ML {ahora:%Y-%m-%d %H.%M.%S} [{textos.corchetes(self.cfg.etiqueta_opciones)}].pdf"
-        problema = self._subir(nombre, hoja_prueba(textos.dia_hora(ahora), self.cfg.etiqueta_opciones))
+        problema = self._subir(nombre, hoja_prueba(textos.dia_hora(ahora),
+                                                   textos.opciones_etiqueta(self.cfg.etiqueta_opciones)))
         if problema:
             p.update(estado="no_sube", detalle=problema, hora=self.reloj())
         else:

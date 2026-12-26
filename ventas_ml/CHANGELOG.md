@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.4.3
+
+- **Las etiquetas salen en blanco y negro.** Si `etiqueta_opciones` no dice de qué color, el add-on le agrega `bn` para Impresión; para que salgan a color hay que pedirlo (`color`). La hoja de prueba sale igual que las etiquetas.
+- Una etiqueta se imprime como digan las opciones de ahora y no como eran cuando llegó la venta: al reimprimir una de antes también sale en blanco y negro.
+
 ## 0.4.2
 
 - **El aviso de la venta ya dice hasta cuándo se despacha.** En la práctica el envío llega sin ese día: hay que pedírselo aparte a Mercado Libre. Ahora el add-on lo pide a los plazos del envío (`/shipments/…/lead_time`) y, si tampoco viene ahí, a su plazo máximo de despacho (`/shipments/…/sla`).
