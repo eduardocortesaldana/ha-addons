@@ -37,6 +37,19 @@ def opciones_impresion(texto):
     return re.sub(r"\s+", " ", t).strip()
 
 
+# Las palabras con las que el add-on Impresión entiende «blanco y negro» o «color» (sus opciones._BN y _COLOR)
+_DICE_COLOR = re.compile(r"\b(?:b\s+n|byn|bn|blanco y negro|blanco negro|negro|grises|gris|monocromo|monocromatico|"
+                         r"sin color|color|colores)\b")
+
+
+def opciones_etiqueta(texto):
+    """Cómo se imprime una etiqueta: lo que diga etiqueta_opciones y, si no dice de qué color, en blanco y negro
+    («bn»), que una etiqueta no necesita color. Para que salga a color hay que pedirlo («color»)."""
+    o = opciones_impresion(texto)
+    llano = "".join(c for c in unicodedata.normalize("NFKD", o.lower()) if not unicodedata.combining(c))
+    return o if _DICE_COLOR.search(llano) else f"{o} bn".strip()
+
+
 def _fecha(iso):
     if not iso:
         return None
@@ -221,9 +234,9 @@ def aviso_cancelada(v, nota):
 
 
 def nombre_etiqueta(v, opciones=""):
-    """«ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara directo].pdf». El número
-    de envío lo hace único; lo de los corchetes lo lee el add-on Impresión: cómo imprimirla y, con «directo», que la
-    imprima sin mandar su tarjeta (ya la pediste con el botón «Imprimir» del bot)."""
+    """«ML Kit 3 Filtros Polipropileno 5 x1 - Ana Ruiz - 40000000001 [horizontal doble cara bn directo].pdf». El
+    número de envío lo hace único; lo de los corchetes lo lee el add-on Impresión: cómo imprimirla y, con «directo»,
+    que la imprima sin mandar su tarjeta (ya la pediste con el botón «Imprimir» del bot)."""
     if len(v.productos) == 1:
         titulo, cantidad, _ = v.productos[0]
         que = f"{para_archivo(titulo, 32) or 'Producto'} x{cantidad}"
@@ -238,12 +251,20 @@ def nombre_etiqueta(v, opciones=""):
 
 
 def corchetes(opciones):
-    """Lo que va entre los corchetes: las opciones de impresión y «directo» (Impresión imprime sin tarjeta)."""
-    return " ".join(x for x in (opciones_impresion(opciones), "directo") if x)
+    """Lo que va entre los corchetes: cómo se imprime la etiqueta y «directo» (Impresión imprime sin tarjeta)."""
+    return f"{opciones_etiqueta(opciones)} directo"
+
+
+def con_opciones(nombre, opciones):
+    """El mismo archivo con lo que hoy va entre los corchetes. El nombre de una etiqueta se arma cuando llega la
+    venta: así, si después cambian las opciones (o la forma de entenderlas), se imprime como son ahora."""
+    base, ext = os.path.splitext(str(nombre or ""))
+    base = re.sub(r"\s*\[[^\[\]]*\]\s*$", "", base).strip() or "ML"
+    return f"{base} [{corchetes(opciones)}]{ext or '.pdf'}"
 
 
 def nombre_vez(nombre, vez):
-    """El nombre para la vez `vez` que se manda a imprimir: «… - 40000000001 (2) [horizontal doble cara
+    """El nombre para la vez `vez` que se manda a imprimir: «… - 40000000001 (2) [horizontal doble cara bn
     directo].pdf». Cada vez lleva su propio nombre para que los avisos de Impresión de una no se confundan con los de
     otra."""
     if vez <= 1:
