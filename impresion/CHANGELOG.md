@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.4.1
+
+- **Ya no dice «✅ Impreso» si la impresora se quedó trabada.** Cuando la impresora tiene un error que no es de papel, tapa o tinta (la Brother dice `other-error`: algo en su pantalla), el add-on avisa «⏳ … está esperando: la impresora tiene un error (revisa su pantalla)». Y si CUPS da el trabajo por terminado mientras la impresora sigue con el error, o el trabajo termina con razones de error, la tarjeta dice «⚠️ No sé si salió …» en lugar de «✅ Impreso». Lo de Nextcloud pasa a `No impresos` para volver a mandarlo fácil, y un archivo `directo` avisa `fallo`. (El 29 dic la Brother llevaba horas trabada, CUPS se rindió a los 10 min y la tarjeta dijo «✅ Impreso» sin que saliera nada.)
+
 ## 0.4.0
 
 - **Sin tarjeta con `directo`:** un archivo de Nextcloud con `directo` entre los corchetes se imprime en cuanto aparece, sin tarjeta y sin mensajes. Cómo va (imprimiendo, esperando, impreso, falló…) sale como evento `impresion_aviso` de Home Assistant, sin el nombre del archivo. Lo usa Ventas Mercado Libre 0.2.0 cuando aprietas «🖨️ Imprimir» en su chat.

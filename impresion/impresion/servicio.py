@@ -605,7 +605,11 @@ class Servicio:
                 cambio = True
                 continue
             if e["estado"] == 9:
-                self._terminar(clave, t, "impreso")
+                duda = self._duda_al_terminar(t, e, ahora)
+                if duda:
+                    self._terminar(clave, t, "dudoso", {"motivo": duda})
+                else:
+                    self._terminar(clave, t, "impreso")
             elif e["estado"] == 7:
                 self._terminar(clave, t, "cancelado")
             elif e["estado"] == 8:
@@ -621,6 +625,21 @@ class Servicio:
             cambio = True
         if cambio:
             self.estado.guardar()
+
+    def _duda_al_terminar(self, t, e, ahora):
+        """CUPS dio el trabajo por terminado, pero ¿salió? No, si el trabajo trae razones de error, ni si la impresora
+        tuvo un problema mientras se mandaba y lo sigue teniendo (el 29 dic de 2026 la Brother estaba trabada con
+        «other-error», CUPS se rindió a los 10 min y el trabajo quedó «terminado»). Devuelve el motivo, o ""."""
+        errores = [r for r in e.get("razones") or []
+                   if str(r).endswith("-error") or r == "job-completed-with-errors"]
+        if errores:
+            return motivo_final(errores) or "la impresora avisó de un error"
+        if t.get("problema_desde") is not None:
+            self._directo = (float("-inf"), [])  # preguntarle otra vez, no lo de hace unos segundos
+            probs = self._problemas_impresora(ahora)
+            if probs:
+                return "la impresora " + ", ".join(probs)
+        return ""
 
     def _problemas_impresora(self, ahora):
         """Le pregunta a la impresora misma (cada SEG_DIRECTO s como mucho): CUPS no siempre dice que está
@@ -691,6 +710,17 @@ class Servicio:
             self._reemplazar(t, numero, texto)
             log.info("Trabajo %s: se perdió su seguimiento (reinicio).", t.get("cups"))
             self._avisar_directo(t, "perdido")
+        elif como == "dudoso":
+            motivo = (e or {}).get("motivo") or "la impresora no lo confirmó"
+            texto = (f"⚠️ No sé si salió {etiqueta}: cuando terminó el envío, {motivo}. Revisa la impresora; "
+                     "si no salió, vuelve a mandarlo.")
+            if nc and not self.simular:
+                carpeta, _, nombre = nc.partition("/")
+                if self._nc_mover_a(carpeta, nombre, NO_IMPRESOS):
+                    texto += f" Lo dejé en «{self.cfg.nc_carpeta}/{NO_IMPRESOS}»."
+            self._reemplazar(t, numero, texto)
+            log.info("Trabajo %s terminado, pero sin confirmar que salió (%s).", t["cups"], motivo)
+            self._avisar_directo(t, "fallo", f"no sé si salió: {motivo}")
         else:
             if como == "cancelado" and t.get("cancelado_por") == "tu":
                 texto, nuevo = f"🚫 Cancelado {etiqueta}.", False

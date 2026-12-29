@@ -33,6 +33,9 @@ MOTIVOS = {
     "shutdown": "está apagada",
     "paused": "está en pausa",
     "spool-area-full": "tiene la memoria llena",
+    # La Brother dice «other-error» cuando muestra un error en su pantalla que no tiene nombre en IPP. También es lo
+    # que se dice de cualquier otra razón «…-error» que no está en esta lista.
+    "other": "tiene un error (revisa su pantalla)",
 }
 # Por qué terminó mal un trabajo (job-state-reasons, también sin el sufijo -error)
 FINALES = {
@@ -57,11 +60,14 @@ def problemas(razones):
     for r in razones or []:
         r = str(r or "")
         base = re.sub(r"-(error|warning|report)$", "", r)
-        if base not in MOTIVOS:
-            continue
         if r.endswith("-warning") or (r.endswith("-report") and base != "offline"):
             continue
-        texto = MOTIVOS[base]
+        if base in MOTIVOS:
+            texto = MOTIVOS[base]
+        elif r.endswith("-error"):              # un error sin nombre aquí: también detiene a la impresora
+            texto = MOTIVOS["other"]
+        else:
+            continue
         if texto not in vistas:
             vistas.append(texto)
     return vistas

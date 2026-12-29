@@ -404,6 +404,50 @@ def test_sin_papel_avisa_una_vez_y_luego_sale(mundo):
     assert m["texto"].startswith("✅ Impreso «a»") and mundo.ha.mensaje(aviso)["borrado"]
 
 
+def test_impresora_trabada_no_dice_impreso(mundo):
+    """29 dic de 2026: la Brother llevaba horas «imprimiendo» con other-error; CUPS se rindió a los 10 min y dio el
+    trabajo por terminado. La tarjeta decía «✅ Impreso» y no salió nada."""
+    imprimir(mundo, pdf(1), nombre="a.pdf")
+    mundo.cups.ultimo()["estado"] = 5
+    mundo.cups.razones_cola = ["other-error"]
+    mundo.srv.seguir()
+    mundo.reloj.avanzar(25)
+    mundo.srv.seguir()
+    aviso, m = mundo.ha.ultimo()
+    assert m["texto"] == ("⏳ «a» está esperando: la impresora tiene un error (revisa su pantalla). Si en 30 min no "
+                          "sale, lo cancelo.")
+    mundo.reloj.avanzar(10 * 60)
+    mundo.cups.ultimo()["estado"] = 9                      # CUPS se rindió y lo dio por terminado
+    mundo.srv.seguir()
+    m = mundo.ha.ultimo()[1]
+    assert m["texto"] == ("⚠️ No sé si salió «a»: cuando terminó el envío, la impresora tiene un error (revisa su "
+                          "pantalla). Revisa la impresora; si no salió, vuelve a mandarlo.")
+    assert mundo.ha.mensaje(aviso)["borrado"] and mundo.estado.d["trabajos"] == {}
+
+
+def test_terminado_con_errores_no_dice_impreso(mundo):
+    imprimir(mundo, pdf(1), nombre="a.pdf")
+    t = mundo.cups.ultimo()
+    t["estado"], t["razones"] = 9, ["job-completed-with-errors"]
+    mundo.srv.seguir()
+    assert mundo.ha.ultimo()[1]["texto"].startswith(
+        "⚠️ No sé si salió «a»: cuando terminó el envío, la impresora avisó de un error.")
+
+
+def test_problema_que_se_quita_antes_de_terminar_si_es_impreso(mundo):
+    imprimir(mundo, pdf(1), nombre="a.pdf")
+    mundo.cups.ultimo()["estado"] = 5
+    mundo.cups.razones_cola = ["other-error"]
+    mundo.srv.seguir()
+    mundo.reloj.avanzar(25)
+    mundo.srv.seguir()
+    mundo.cups.razones_cola = []                            # le quitaron el error en la impresora
+    mundo.reloj.avanzar(20)
+    mundo.cups.ultimo()["estado"] = 9
+    mundo.srv.seguir()
+    assert mundo.ha.ultimo()[1]["texto"].startswith("✅ Impreso «a»")
+
+
 def test_apagada_mucho_tiempo_se_cancela(mundo):
     imprimir(mundo, pdf(1), nombre="a.pdf")
     mundo.cups.ultimo()["estado"] = 5
@@ -661,6 +705,34 @@ def test_directo_cancelado_por_tiempo_es_falla(mundo):
         mundo.srv.seguir()
     estado, detalle = mundo.ha.eventos[-1][1]["estado"], mundo.ha.eventos[-1][1]["detalle"]
     assert estado == "fallo" and detalle == "no salió en 30 min y se canceló" and mundo.cups.cancelados
+
+
+def test_directo_terminado_con_la_impresora_trabada_es_falla(mundo):
+    directo(mundo)
+    t = mundo.cups.ultimo()
+    t["estado"] = 5
+    mundo.cups.razones_cola = ["other-error"]
+    mundo.srv.seguir()
+    mundo.reloj.avanzar(25)
+    mundo.srv.seguir()
+    t["estado"] = 9
+    mundo.srv.seguir()
+    assert mundo.ha.estados() == ["imprimiendo", "esperando", "fallo"] and mundo.ha.visibles() == []
+    assert mundo.ha.eventos[-1][1]["detalle"] == "no sé si salió: la impresora tiene un error (revisa su pantalla)"
+    assert mundo.nc.nombres("Imprimir/No impresos") == ["2025-12-12 10.00 " + ETIQUETA_ML]
+
+
+def test_nextcloud_dudoso_aparta(mundo):
+    mundo.servicio(con_nc=True)
+    mundo.nc.poner("a.pdf", pdf(1))
+    mundo.srv.revisar_nextcloud()
+    apretar(mundo, mundo.ha.ultimo()[0], "ok")
+    t = mundo.cups.ultimo()
+    t["estado"], t["razones"] = 9, ["other-error"]
+    mundo.srv.seguir()
+    assert mundo.nc.nombres("Imprimir/Impresos") == []
+    assert mundo.nc.nombres("Imprimir/No impresos") == ["2025-12-12 10.00 a.pdf"]
+    assert mundo.ha.ultimo()[1]["texto"].endswith("Lo dejé en «Imprimir/No impresos».")
 
 
 def test_directo_que_no_se_puede_imprimir(mundo):
