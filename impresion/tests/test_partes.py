@@ -196,6 +196,15 @@ def test_problemas_y_motivos():
     assert motivo_final(["job-incoming"]) == ""
 
 
+def test_problemas_con_error_sin_nombre():
+    """La Brother dice «other-error» cuando se traba con un error de su pantalla (29 dic de 2026)."""
+    assert problemas(["other-error"]) == ["tiene un error (revisa su pantalla)"]
+    assert problemas(["algo-raro-error", "other-error", "media-jam"]) == \
+        ["tiene un error (revisa su pantalla)", "tiene papel atorado"]
+    assert problemas(["other-warning", "other-report", "algo-raro", "cups-waiting-for-job-completed"]) == []
+    assert motivo_final(["other-error"]) == "la impresora tiene un error (revisa su pantalla)"
+
+
 # ---------------------------------------------------------------- Nextcloud
 class Resp:
     def __init__(self, codigo, contenido=b""):

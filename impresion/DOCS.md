@@ -34,7 +34,7 @@ Va a salir: 3 págs · color · una cara · papel carta
 - La tarjeta avisa cuántas hojas va a usar y, si son más de 20 páginas, te lo marca para que lo revises.
 - Si no aprietas nada en 24 horas, la tarjeta caduca y no se imprime.
 
-Al apretar «Imprimir», la tarjeta cambia a **«🖨️ Imprimiendo…»** con un botón **Cancelar** y, cuando sale, a **«✅ Impreso»**. Si la impresora se atora (sin papel, tapa abierta, papel atorado, apagada) te avisa y, si en 30 minutos no sale, lo cancela y te lo dice. Los mensajes van sin sonido.
+Al apretar «Imprimir», la tarjeta cambia a **«🖨️ Imprimiendo…»** con un botón **Cancelar** y, cuando sale, a **«✅ Impreso»**. Si la impresora se atora (sin papel, tapa abierta, papel atorado, apagada, o con un error en su pantalla) te avisa y, si en 30 minutos no sale, lo cancela y te lo dice. Los mensajes van sin sonido.
 
 **Atajo:** si en el comentario del archivo escribes lo que quieres, la tarjeta llega con eso ya marcado. Entiende `bn` (o `blanco y negro`), `color`, `doble cara` (y `borde corto`), `una cara`, `2 copias` (o `x2`), `págs 1-3,5`, `papel oficio`, `en A4`, `horizontal`, `vertical` y `calidad alta`. El comentario vale solo para el archivo que lo lleva.
 
@@ -105,5 +105,7 @@ Solo **PDF, JPG y PNG**, de hasta 20 MB (Telegram no deja a los bots bajar archi
 
 - **«la impresora no responde y todavía no la conozco»:** la primera vez tiene que estar prendida. Préndela y vuelve a mandar el archivo.
 - **«⏳ … está esperando: la impresora no responde»:** está apagada o sin red. Si la prendes antes de 30 minutos, sale sola.
+- **«⏳ … está esperando: la impresora tiene un error (revisa su pantalla)»:** la impresora muestra un error que no dice por IPP. Quítalo en la impresora (o apágala y préndela); si se quita antes de 30 minutos, sale sola.
+- **«⚠️ No sé si salió …»:** el envío terminó con la impresora todavía en error. Revisa si salió; si no, vuelve a mandarlo (lo de Nextcloud quedó en `No impresos`: regrésalo a la carpeta).
 - **No contesta nada en Telegram:** revisa que el chat o tema esté en `telegram_chats` y tu ID en `telegram_usuarios`. Con un archivo mandado a un chat que no está en la lista, el registro dice «Llegó un archivo al chat …, tema …»: esos números son los que van en `telegram_chats`.
 - **Lo de Nextcloud no se mueve:** revisa que la carpeta siga compartida con permiso de editar. Si no la encuentra, avisa una vez al día.
