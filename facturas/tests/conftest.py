@@ -136,6 +136,7 @@ class AvisosFalsos:
         self.enviados = []      # (texto, botones)
         self.respuestas = []    # (callback_id, texto)
         self.ediciones = []     # (chat_id, message_id, texto)
+        self.eventos = []       # (tipo, datos)
         self.simular = False
 
     def enviar(self, texto, botones=None):
@@ -144,6 +145,10 @@ class AvisosFalsos:
 
     def reintentar(self):
         pass
+
+    def evento(self, tipo, datos):
+        self.eventos.append((tipo, datos))
+        return True
 
     def responder_boton(self, callback_id, texto):
         self.respuestas.append((callback_id, texto))

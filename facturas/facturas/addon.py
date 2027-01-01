@@ -100,7 +100,8 @@ def armar(o):
         avisos={"servicio": _texto(o, "avisos_servicio", "telegram_bot.send_message"), "datos": datos},
         usuarios_permitidos=usuarios, consultar_sat=bool(o.get("consultar_sat", True)),
         dias_sat=int(o.get("sat_dias_no_encontrada") or 3), adjuntos_peligrosos=bool(o.get("adjuntos_peligrosos", True)),
-        no_reconocidos=no_rec, revisar_cada_min=int(o.get("revisar_cada_min") or 10), zona=zona, historial_desde=desde)
+        no_reconocidos=no_rec, revisar_cada_min=int(o.get("revisar_cada_min") or 10), zona=zona, historial_desde=desde,
+        eventos_ha=bool(o.get("eventos_ha", True)))
 
 
 def leer_opciones():
@@ -144,11 +145,12 @@ def describir(cfg):
                  else "carpetas " + ", ".join(f"«{c}»" for c in b.carpetas))
     for d in cfg.duenios.values():
         log.info("%s (RFC %s…): Nextcloud «%s».", d.nombre, d.rfc[:4], d.carpeta)
-    log.info("SAT: %s. Adjuntos peligrosos: %s. Botones: %s.",
+    log.info("SAT: %s. Adjuntos peligrosos: %s. Botones: %s. Eventos para Home Assistant: %s.",
              "consulta cada factura" if cfg.consultar_sat else "sin consultar",
              "avisa" if cfg.adjuntos_peligrosos else "no avisa",
              f"{len(cfg.usuarios_permitidos)} usuario(s) de Telegram" if cfg.usuarios_permitidos
-             else "apagados (falta avisos_usuarios): se aprueba moviendo el archivo")
+             else "apagados (falta avisos_usuarios): se aprueba moviendo el archivo",
+             "facturas_guardada" if cfg.eventos_ha else "apagados")
 
 
 def main():

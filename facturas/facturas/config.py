@@ -52,6 +52,7 @@ class Config:
     zona: ZoneInfo = field(default_factory=lambda: ZoneInfo("America/Mexico_City"))
     historial_desde: date = date(2023, 9, 1)
     horas_avisos: tuple = (10, 21)     # recordatorios y la revisión mensual en el SAT, solo en este horario
+    eventos_ha: bool = True            # evento `facturas_guardada` en Home Assistant por cada factura guardada
 
     def duenio_por_rfc(self, rfc):
         for d in self.duenios.values():

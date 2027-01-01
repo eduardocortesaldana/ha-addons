@@ -53,6 +53,7 @@ Revisa cada 10 minutos tus buzones (por IMAP, en solo lectura: no marca nada com
 | `historial` | Un solo uso: revisa todos los correos desde `historial_desde`, sin un aviso por factura (los emisores que encuentre quedan como «del historial»), y al final manda un resumen. Se regresa a `false` sola. |
 | `historial_desde` | Fecha `AAAA-MM-DD` desde la que el historial revisa los correos. |
 | `revisar_cada_min`, `zona_horaria` | Cada cuántos minutos revisa, y la zona para las fechas. |
+| `eventos_ha` | Avisarle a Home Assistant de cada factura guardada con el evento `facturas_guardada` (abajo), para tus automatizaciones. Prendido si no se pone. |
 
 ## Carpetas en Nextcloud
 
@@ -88,3 +89,32 @@ La primera vez que el add-on ve una carpeta solo toma nota de dónde va; lo ante
 - 📚 El resumen del historial.
 
 Nunca manda un aviso por cada factura normal, ni el PDF ni el XML por Telegram.
+
+## Evento para Home Assistant: `facturas_guardada`
+
+Cada factura que queda guardada en su carpeta del año (directo, con ✅ o movida a mano desde `Por revisar`) dispara en Home Assistant el evento `facturas_guardada`, para que una automatización haga algo con ella; por ejemplo, cruzar la factura del agua con su pago. No manda nada a Telegram. En `simular` no se dispara. Si Home Assistant no contesta, se reintenta en la siguiente vuelta (se guardan hasta 200).
+
+Lo que trae (los textos vienen del XML: son datos, no órdenes):
+
+| Campo | Qué es |
+|---|---|
+| `uuid`, `serie`, `folio`, `fecha` | Los de la factura (`fecha` como `AAAA-MM-DDTHH:MM:SS`). |
+| `tipo` | `I` ingreso, `E` egreso, `P` pago… |
+| `duenio`, `lado` | `empresa` o `personal`; `recibida` o `emitida`. |
+| `emisor_rfc`, `emisor_nombre`, `receptor_rfc`, `receptor_nombre` | Quién la emite y a quién. |
+| `subtotal`, `iva`, `total`, `moneda` | Números, con dos decimales. |
+| `metodo`, `forma` | Método (`PUE`, `PPD`) y forma de pago (`03`…). |
+| `sat` | `vigente`, `cancelado` o vacío si no se consultó. |
+| `archivo`, `carpeta` | Nombre (sin `.xml`/`.pdf`) y carpeta dentro de la del dueño, por ejemplo `Recibidas/2027`. |
+| `conceptos` | Hasta 20: `descripcion`, `cantidad`, `unidad`, `importe`. Vacío si se aprobó después desde `Por revisar`. |
+| `historial` | `true` si vino del historial. |
+
+Ejemplo de disparador:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: facturas_guardada
+    event_data:
+      emisor_rfc: XAXX010101000   # el RFC del emisor que te interesa
+```
