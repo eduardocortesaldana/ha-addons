@@ -1,5 +1,5 @@
 name: Facturas
-version: "0.1.5"
+version: "0.1.6"
 slug: facturas
 description: Guarda en Nextcloud las facturas (CFDI) que llegan a tus buzones, las verifica en el SAT y avisa por Telegram a través de Home Assistant
 url: https://github.com/eduardocortesaldana/ha-addons/tree/main/facturas
@@ -43,6 +43,7 @@ options:
   historial_desde: "2023-09-01"
   revisar_cada_min: 10
   zona_horaria: America/Mexico_City
+  eventos_ha: true
 schema:
   modo: list(normal|simular|probar-facturas|probar-avisos)
   imap_servidor: str
@@ -73,3 +74,4 @@ schema:
   historial_desde: str
   revisar_cada_min: int(2,120)
   zona_horaria: str
+  eventos_ha: bool?

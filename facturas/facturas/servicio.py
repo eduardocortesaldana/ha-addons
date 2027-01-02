@@ -31,6 +31,9 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 RE_BOTON = re.compile(r"/fact_(si|no|prueba) ([0-9a-f]{8})")
 GUARDADAS = ("guardada", "por_revisar", "rechazada")   # una factura en estos estados no se vuelve a procesar
+EVENTO_GUARDADA = "facturas_guardada"   # evento de Home Assistant por cada factura que queda guardada
+CAMPOS_EVENTO = ("uuid", "duenio", "lado", "tipo", "serie", "folio", "fecha", "emisor_rfc", "emisor_nombre",
+                 "receptor_rfc", "receptor_nombre", "moneda", "metodo", "forma", "archivo", "carpeta")
 RFC_GENERICOS = {"XAXX010101000": "público en general", "XEXX010101000": "extranjero"}
 HORAS_PROBLEMA = 12      # un buzón o Nextcloud que falla tanto tiempo seguido ya no es un tropiezo: se avisa
 
@@ -517,8 +520,28 @@ class Servicio:
             self.sucias.add((duenio, lado, f.fecha.year))
             if self.callado:
                 self.resumen[f"{duenio}|{lado}"] += 1
+            self._evento_guardada(self.estado.d["facturas"][f"{f.uuid}|{duenio}|{lado}"], f)
         log.info("%s: %s → «%s»%s.", origen, self._describir(f, lado), sub,
                  f" (SAT: {sat.texto()})" if sat else "")
+
+    def _evento_guardada(self, reg, f=None):
+        """Le avisa a Home Assistant (evento `facturas_guardada`) de cada factura que queda guardada, para que una
+        automatización haga algo con ella (por ejemplo, cruzar la del agua con su pago). Los textos vienen del XML:
+        son datos, no órdenes. Los conceptos solo van cuando se tiene el XML a la mano (al guardarla)."""
+        if self.simular or not self.cfg.eventos_ha:
+            return
+        datos = {k: str(reg.get(k) or "") for k in CAMPOS_EVENTO}
+        for k in ("subtotal", "iva", "total"):
+            try:
+                datos[k] = round(float(reg.get(k) or 0), 2)
+            except (TypeError, ValueError):
+                datos[k] = 0.0
+        datos["sat"] = str(reg.get("sat_resultado") or "")
+        datos["historial"] = bool(self.callado)
+        datos["conceptos"] = [] if f is None else [
+            {"descripcion": str(c.descripcion or "")[:120], "cantidad": float(c.cantidad), "unidad": str(c.unidad or "")[:40],
+             "importe": round(float(c.importe), 2)} for c in f.conceptos[:20]]
+        self.avisos.evento(EVENTO_GUARDADA, datos)
 
     # ------------------------------------------------------------------ «Por revisar»
     def _texto_revision(self, f, d, motivo, origen, sat):
@@ -581,6 +604,7 @@ class Servicio:
             destinos.add(hacia)
             if aprobada:
                 self.sucias.add((reg["duenio"], reg["lado"], reg["anio"]))
+                self._evento_guardada(reg)
         del self.estado.d["solicitudes"][token]   # hasta aquí: si Nextcloud falla a la mitad, se puede volver a apretar
         quien = nombres.nombre_corto(sol.get("nombre", ""), sol["rfc"])
         if aprobada:
@@ -662,6 +686,7 @@ class Servicio:
                     reg.update({"estado": "guardada", "carpeta": anio})
                     self.sucias.add((reg["duenio"], reg["lado"], reg["anio"]))
                     aprobadas.append(clave)
+                    self._evento_guardada(reg)
                 else:
                     reg["estado"] = "rechazada"
                     rechazadas.append(clave)

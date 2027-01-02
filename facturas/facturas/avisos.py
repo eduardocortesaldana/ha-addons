@@ -8,6 +8,7 @@ import logging
 import requests
 
 log = logging.getLogger("facturas")
+MAX_EVENTOS_PENDIENTES = 200   # si Home Assistant no contesta por días, no crece sin fin
 
 
 class Avisos:
@@ -61,16 +62,49 @@ class Avisos:
             return False
 
     def reintentar(self):
-        if self.simular or not self.activo or self.estado is None or not self.estado.d["pendientes"]:
+        if self.simular or not self.activo or self.estado is None:
             return
-        quedan = []
-        for p in self.estado.d["pendientes"]:
-            try:
-                self._llamar(self.servicio, self._carga(p["texto"], [tuple(b) for b in p.get("botones") or []]))
-                log.info("Aviso pendiente enviado: %s", p["texto"].split("\n", 1)[0])
-            except Exception:  # noqa: BLE001
-                quedan.append(p)
-        self.estado.d["pendientes"] = quedan
+        if self.estado.d["pendientes"]:
+            quedan = []
+            for p in self.estado.d["pendientes"]:
+                try:
+                    self._llamar(self.servicio, self._carga(p["texto"], [tuple(b) for b in p.get("botones") or []]))
+                    log.info("Aviso pendiente enviado: %s", p["texto"].split("\n", 1)[0])
+                except Exception:  # noqa: BLE001
+                    quedan.append(p)
+            self.estado.d["pendientes"] = quedan
+        if self.estado.d.get("eventos"):
+            quedan = []
+            for e in self.estado.d["eventos"]:
+                try:
+                    self._evento(e["tipo"], e["datos"])
+                    log.info("Evento pendiente enviado a Home Assistant: %s %s", e["tipo"], str(e["datos"].get("uuid", ""))[:8])
+                except Exception:  # noqa: BLE001
+                    quedan.append(e)
+            self.estado.d["eventos"] = quedan[-MAX_EVENTOS_PENDIENTES:]
+
+    def _evento(self, tipo, datos):
+        r = requests.post(f"{self.url}/api/events/{tipo}", timeout=20,
+                          headers={"Authorization": f"Bearer {self.token}"}, json=datos)
+        if not r.ok:
+            raise RuntimeError(f"respuesta {r.status_code}: {r.text[:200]}")
+
+    def evento(self, tipo, datos):
+        """Dispara un evento de Home Assistant, para automatizaciones. Si falla, se reintenta en la próxima vuelta."""
+        if self.simular:
+            log.info("[evento, simulación] %s %s", tipo, str(datos.get("uuid", ""))[:8])
+            return True
+        if not self.activo:
+            return True
+        try:
+            self._evento(tipo, datos)
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.warning("No pude mandar el evento %s a Home Assistant (%s); lo reintento en la próxima vuelta.", tipo, e)
+            if self.estado is not None:
+                self.estado.d.setdefault("eventos", []).append({"tipo": tipo, "datos": datos})
+                self.estado.d["eventos"] = self.estado.d["eventos"][-MAX_EVENTOS_PENDIENTES:]
+            return False
 
     def responder_boton(self, callback_id, texto):
         """La respuesta corta que Telegram muestra al apretar un botón."""

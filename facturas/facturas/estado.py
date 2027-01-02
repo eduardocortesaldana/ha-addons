@@ -11,6 +11,7 @@ _SECCIONES = {
     "sin_confirmar": dict,  # "UUID|dueño|lado" -> factura que el SAT todavía no encuentra
     "sospechosos": dict,    # correos con adjuntos peligrosos ya avisados
     "pendientes": list,     # avisos que no se pudieron mandar
+    "eventos": list,        # eventos para Home Assistant que no se pudieron mandar
     "meta": dict,           # revision_sat (AAAA-MM), historial (fecha), etc.
 }
 

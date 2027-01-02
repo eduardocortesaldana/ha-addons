@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.1.6
+
+- Cada factura que queda guardada dispara en Home Assistant el evento `facturas_guardada` (emisor, RFC, total, fecha, UUID, folio, conceptos y dónde quedó), para usarlo en automatizaciones; por ejemplo, cruzar la factura del agua con su pago y avisar si no llega. Opción nueva `eventos_ha` (prendida si no se pone). No manda nada a Telegram; en `simular` no se dispara; si Home Assistant no contesta, se reintenta en la siguiente vuelta.
+
 ## 0.1.5
 
 - El resumen del historial dice «Nada nuevo» cuando todo ya estaba guardado (antes decía «No encontré facturas»), y cuenta las facturas que no venían a nombre de tus RFC, aparte las de público en general (XAXX010101000).
